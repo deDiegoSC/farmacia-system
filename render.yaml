@@ -2,7 +2,7 @@ databases:
   - name: sosfar-db
     plan: free
     databaseName: farmacia_erp
-    user: postgres
+    user: sosfar_user
     postgresMajorVersion: "14"
 
 services:
