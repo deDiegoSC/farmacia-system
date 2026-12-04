@@ -1,5 +1,5 @@
 server:
-  port: 8080
+  port: ${PORT:8080}
 
 spring:
   application:
@@ -10,7 +10,7 @@ spring:
     virtual:
       enabled: true
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5433/farmacia_erp}
+    url: ${DB_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${DB_NAME:farmacia_erp}}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:Admin123}
     driver-class-name: org.postgresql.Driver

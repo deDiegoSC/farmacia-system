@@ -8,9 +8,13 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: Nginx ligero con proxy /api -> backend:8080
+# Stage 2: Nginx ligero con plantilla envsubst (soporta Docker local y nube)
 FROM nginx:1.27-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+ENV PORT=80
+ENV BACKEND_PROTOCOL=http
+ENV BACKEND_HOST=backend:8080
+
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/dist /usr/share/nginx/html
 
 EXPOSE 80

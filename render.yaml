@@ -1,0 +1,55 @@
+databases:
+  - name: sosfar-db
+    plan: free
+    databaseName: farmacia_erp
+    user: postgres
+    postgresMajorVersion: "14"
+
+services:
+  - type: web
+    name: sosfar-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./farmacia-system/backend/Dockerfile
+    dockerContext: ./farmacia-system/backend
+    healthCheckPath: /api/auth/demo-accounts
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: dev
+      - key: DB_HOST
+        fromDatabase:
+          name: sosfar-db
+          property: host
+      - key: DB_PORT
+        fromDatabase:
+          name: sosfar-db
+          property: port
+      - key: DB_NAME
+        fromDatabase:
+          name: sosfar-db
+          property: database
+      - key: DB_USER
+        fromDatabase:
+          name: sosfar-db
+          property: user
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: sosfar-db
+          property: password
+      - key: JWT_SECRET
+        generateValue: true
+
+  - type: web
+    name: sosfar-frontend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./farmacia-system/frontend/Dockerfile
+    dockerContext: ./farmacia-system/frontend
+    envVars:
+      - key: BACKEND_PROTOCOL
+        value: https
+      - key: BACKEND_HOST
+        fromService:
+          type: web
+          name: sosfar-backend
+          property: host
