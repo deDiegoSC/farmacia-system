@@ -13,6 +13,7 @@ FROM nginx:1.27-alpine
 ENV PORT=80
 ENV BACKEND_PROTOCOL=http
 ENV BACKEND_HOST=backend:8080
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 
 COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=builder /app/dist /usr/share/nginx/html
