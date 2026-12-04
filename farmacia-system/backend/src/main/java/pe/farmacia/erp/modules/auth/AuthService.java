@@ -1,0 +1,397 @@
+package pe.farmacia.erp.modules.auth;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import pe.farmacia.erp.common.BusinessException;
+import pe.farmacia.erp.common.SupervisorAuditService;
+
+import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+@Service
+public class AuthService {
+
+    private static final int MAX_FAILED_LOGIN_ATTEMPTS = 5;
+    private static final int MAX_PREFS_JSON_BYTES = 2 * 1024 * 1024; // 2 MB max para fondo optimizado
+
+    private final JdbcClient jdbc;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtTokenService jwtService;
+    private final SupervisorAuditService auditService;
+    private final ObjectMapper objectMapper;
+    private final TransactionTemplate requiresNewTx;
+
+    public AuthService(
+            JdbcClient jdbc,
+            PasswordEncoder passwordEncoder,
+            JwtTokenService jwtService,
+            SupervisorAuditService auditService,
+            ObjectMapper objectMapper,
+            PlatformTransactionManager txManager
+    ) {
+        this.jdbc = jdbc;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.auditService = auditService;
+        this.objectMapper = objectMapper;
+        this.requiresNewTx = new TransactionTemplate(txManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    public Optional<AuthenticatedUser> loadActiveUserById(Long userId) {
+        Optional<Map<String, Object>> rowOpt = jdbc.sql("""
+            SELECT id, username, full_name, dni, COALESCE(default_branch_id, 1) AS branch_id, is_active
+            FROM users
+            WHERE id = :id
+            """)
+                .param("id", userId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst();
+
+        if (rowOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, Object> row = rowOpt.get();
+        if (!Boolean.TRUE.equals(row.get("is_active"))) {
+            return Optional.empty();
+        }
+
+        List<String> roles = jdbc.sql("""
+            SELECT r.code
+            FROM user_roles ur
+            JOIN roles r ON r.id = ur.role_id
+            WHERE ur.user_id = :id
+            ORDER BY r.id ASC
+            """)
+                .param("id", userId)
+                .query(String.class)
+                .list();
+
+        List<String> permissions = jdbc.sql("""
+            SELECT DISTINCT p.code
+            FROM user_roles ur
+            JOIN role_permissions rp ON rp.role_id = ur.role_id
+            JOIN permissions p ON p.id = rp.permission_id
+            WHERE ur.user_id = :id
+            ORDER BY p.code ASC
+            """)
+                .param("id", userId)
+                .query(String.class)
+                .list();
+
+        return Optional.of(new AuthenticatedUser(
+                ((Number) row.get("id")).longValue(),
+                String.valueOf(row.get("username")),
+                String.valueOf(row.get("full_name")),
+                row.get("dni") != null ? String.valueOf(row.get("dni")).trim() : null,
+                ((Number) row.get("branch_id")).longValue(),
+                roles,
+                permissions
+        ));
+    }
+
+    @Transactional
+    public Map<String, Object> login(String username, String password) {
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            throw new BusinessException("Ingrese usuario y contraseña.");
+        }
+        String cleanUser = username.trim().toLowerCase();
+
+        Map<String, Object> userRow = jdbc.sql("""
+            SELECT id, username, password_hash, full_name, is_active,
+                   failed_login_attempts, login_locked_until
+            FROM users
+            WHERE LOWER(username) = :uname
+            """)
+                .param("uname", cleanUser)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Usuario o contraseña incorrectos."));
+
+        Long userId = ((Number) userRow.get("id")).longValue();
+        if (!Boolean.TRUE.equals(userRow.get("is_active"))) {
+            throw new BusinessException("Usuario desactivado. Contacte al administrador.");
+        }
+
+        Object lockedUntil = userRow.get("login_locked_until");
+        if (lockedUntil instanceof java.sql.Timestamp ts && ts.toInstant().isAfter(OffsetDateTime.now().toInstant())) {
+            throw new BusinessException("Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intente en 15 minutos.");
+        }
+
+        String storedHash = String.valueOf(userRow.get("password_hash"));
+        boolean matches = storedHash.startsWith("$argon2")
+                ? passwordEncoder.matches(password, storedHash)
+                : storedHash.equals(password);
+
+        if (!matches) {
+            int currentFails = userRow.get("failed_login_attempts") != null
+                    ? ((Number) userRow.get("failed_login_attempts")).intValue()
+                    : 0;
+            int nextFails = currentFails + 1;
+            requiresNewTx.executeWithoutResult(status -> {
+                if (nextFails >= MAX_FAILED_LOGIN_ATTEMPTS) {
+                    jdbc.sql("""
+                        UPDATE users
+                        SET failed_login_attempts = :fails,
+                            login_locked_until = now() + INTERVAL '15 minutes'
+                        WHERE id = :id
+                        """)
+                            .param("fails", nextFails)
+                            .param("id", userId)
+                            .update();
+                } else {
+                    jdbc.sql("UPDATE users SET failed_login_attempts = :fails WHERE id = :id")
+                            .param("fails", nextFails)
+                            .param("id", userId)
+                            .update();
+                }
+            });
+            if (nextFails >= MAX_FAILED_LOGIN_ATTEMPTS) {
+                throw new BusinessException("Demasiados intentos fallidos. Usuario bloqueado por 15 minutos.");
+            }
+            throw new BusinessException("Usuario o contraseña incorrectos.");
+        }
+
+        jdbc.sql("UPDATE users SET failed_login_attempts = 0, login_locked_until = NULL WHERE id = :id")
+                .param("id", userId)
+                .update();
+
+        AuthenticatedUser authUser = loadActiveUserById(userId)
+                .orElseThrow(() -> new BusinessException("Usuario inactivo."));
+
+        String accessToken = jwtService.generateAccessToken(authUser);
+        String rawRefresh = issueRefreshToken(userId);
+
+        auditService.recordAudit(
+                userId,
+                null,
+                "USER_LOGIN",
+                "users",
+                userId,
+                null,
+                Map.of("username", authUser.username(), "roles", authUser.roles())
+        );
+
+        return buildAuthResponse(accessToken, rawRefresh, authUser);
+    }
+
+    @Transactional
+    public Map<String, Object> refresh(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            throw new BusinessException("Refresh token requerido.");
+        }
+        String tokenHash = jwtService.sha256Hex(rawRefreshToken.trim());
+
+        Map<String, Object> tokenRow = jdbc.sql("""
+            SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, u.is_active
+            FROM refresh_tokens rt
+            JOIN users u ON u.id = rt.user_id
+            WHERE rt.token_hash = :hash
+            FOR UPDATE
+            """)
+                .param("hash", tokenHash)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Refresh token inválido."));
+
+        if (tokenRow.get("revoked_at") != null) {
+            throw new BusinessException("Refresh token ya revocado. Inicie sesión nuevamente.");
+        }
+        java.sql.Timestamp expiresAt = (java.sql.Timestamp) tokenRow.get("expires_at");
+        if (expiresAt.toInstant().isBefore(OffsetDateTime.now().toInstant())) {
+            throw new BusinessException("Refresh token expirado. Inicie sesión nuevamente.");
+        }
+        if (!Boolean.TRUE.equals(tokenRow.get("is_active"))) {
+            throw new BusinessException("Usuario desactivado. Sesión revocada.");
+        }
+
+        Long tokenId = ((Number) tokenRow.get("id")).longValue();
+        Long userId = ((Number) tokenRow.get("user_id")).longValue();
+
+        // Rotación segura: revocar token actual y emitir uno nuevo
+        jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE id = :id")
+                .param("id", tokenId)
+                .update();
+
+        AuthenticatedUser authUser = loadActiveUserById(userId)
+                .orElseThrow(() -> new BusinessException("Usuario inactivo."));
+        String newAccess = jwtService.generateAccessToken(authUser);
+        String newRefresh = issueRefreshToken(userId);
+
+        return buildAuthResponse(newAccess, newRefresh, authUser);
+    }
+
+    @Transactional
+    public void logout(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            return;
+        }
+        String tokenHash = jwtService.sha256Hex(rawRefreshToken.trim());
+        jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = :hash AND revoked_at IS NULL")
+                .param("hash", tokenHash)
+                .update();
+    }
+
+    public List<Map<String, Object>> listDemoAccounts() {
+        return jdbc.sql("""
+            SELECT u.id, u.username, u.full_name,
+                   COALESCE((
+                       SELECT STRING_AGG(r.code, ', ' ORDER BY r.id)
+                       FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                       WHERE ur.user_id = u.id
+                   ), '') AS roles
+            FROM users u
+            WHERE u.is_active = TRUE
+            ORDER BY u.id ASC
+            """).query().listOfRows();
+    }
+
+    @Transactional
+    public Map<String, Object> updateUserStatus(Long targetUserId, boolean active, Long adminUserId) {
+        Map<String, Object> existing = jdbc.sql("SELECT id, username, is_active FROM users WHERE id = :id")
+                .param("id", targetUserId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Usuario no encontrado: #" + targetUserId));
+
+        boolean prevActive = Boolean.TRUE.equals(existing.get("is_active"));
+        jdbc.sql("UPDATE users SET is_active = :active WHERE id = :id")
+                .param("active", active)
+                .param("id", targetUserId)
+                .update();
+
+        if (!active) {
+            jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = :uId AND revoked_at IS NULL")
+                    .param("uId", targetUserId)
+                    .update();
+        }
+
+        auditService.recordAudit(
+                adminUserId,
+                adminUserId,
+                "USER_STATUS_CHANGE",
+                "users",
+                targetUserId,
+                Map.of("isActive", prevActive),
+                Map.of("isActive", active)
+        );
+
+        return Map.of("userId", targetUserId, "active", active, "status", "UPDATED");
+    }
+
+    @Transactional
+    public Map<String, Object> updateUserRoles(Long targetUserId, List<String> roleCodes, Long adminUserId) {
+        if (roleCodes == null || roleCodes.isEmpty()) {
+            throw new BusinessException("Debe asignar al menos un rol al usuario.");
+        }
+        List<String> oldRoles = jdbc.sql("""
+            SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = :id ORDER BY r.code
+            """).param("id", targetUserId).query(String.class).list();
+
+        jdbc.sql("DELETE FROM user_roles WHERE user_id = :id")
+                .param("id", targetUserId)
+                .update();
+
+        for (String code : roleCodes) {
+            Long roleId = jdbc.sql("SELECT id FROM roles WHERE code = :code")
+                    .param("code", code.trim().toUpperCase())
+                    .query(Long.class)
+                    .optional()
+                    .orElseThrow(() -> new BusinessException("Rol desconocido: " + code));
+
+            jdbc.sql("INSERT INTO user_roles (user_id, role_id) VALUES (:uId, :rId) ON CONFLICT DO NOTHING")
+                    .param("uId", targetUserId)
+                    .param("rId", roleId)
+                    .update();
+        }
+
+        auditService.recordAudit(
+                adminUserId,
+                adminUserId,
+                "USER_ROLES_CHANGE",
+                "users",
+                targetUserId,
+                Map.of("roles", oldRoles),
+                Map.of("roles", roleCodes)
+        );
+
+        return Map.of("userId", targetUserId, "roles", roleCodes, "status", "UPDATED");
+    }
+
+    public Map<String, Object> getUserUiPreferences(Long userId) {
+        Optional<String> rawOpt = jdbc.sql("SELECT ui_preferences::text FROM users WHERE id = :id")
+                .param("id", userId)
+                .query(String.class)
+                .optional();
+        if (rawOpt.isEmpty() || rawOpt.get() == null || rawOpt.get().isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(rawOpt.get(), new TypeReference<>() {});
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> saveUserUiPreferences(Long userId, Map<String, Object> prefs) {
+        try {
+            String json = objectMapper.writeValueAsString(prefs != null ? prefs : Map.of());
+            if (json.length() > MAX_PREFS_JSON_BYTES) {
+                throw new BusinessException("La imagen o configuración excede el tamaño máximo permitido (2 MB).");
+            }
+            jdbc.sql("UPDATE users SET ui_preferences = CAST(:json AS jsonb) WHERE id = :id")
+                    .param("json", json)
+                    .param("id", userId)
+                    .update();
+            return prefs != null ? prefs : Map.of();
+        } catch (BusinessException bex) {
+            throw bex;
+        } catch (Exception e) {
+            throw new BusinessException("No se pudieron guardar las preferencias de apariencia.");
+        }
+    }
+
+    private String issueRefreshToken(Long userId) {
+        String raw = jwtService.generateOpaqueRefreshToken();
+        String hash = jwtService.sha256Hex(raw);
+        long hours = jwtService.getRefreshTokenTtlHours();
+
+        jdbc.sql("""
+            INSERT INTO refresh_tokens (user_id, token_hash, expires_at)
+            VALUES (:uId, :hash, now() + (:hrs * INTERVAL '1 hour'))
+            """)
+                .param("uId", userId)
+                .param("hash", hash)
+                .param("hrs", hours)
+                .update();
+        return raw;
+    }
+
+    private Map<String, Object> buildAuthResponse(String accessToken, String refreshToken, AuthenticatedUser user) {
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("accessToken", accessToken);
+        res.put("refreshToken", refreshToken);
+        res.put("expiresInSeconds", jwtService.getAccessTokenTtlSeconds());
+        res.put("user", user);
+        return res;
+    }
+}

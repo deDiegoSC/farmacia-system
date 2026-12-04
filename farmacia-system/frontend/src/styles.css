@@ -1,0 +1,120 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Tema por defecto: Burdeos Farmacia (Estilo Referencia) */
+  --brand-50: 253 243 244;
+  --brand-100: 250 228 231;
+  --brand-200: 242 196 203;
+  --brand-300: 229 151 163;
+  --brand-400: 204 82 101;
+  --brand-500: 168 23 44;
+  --brand-600: 140 16 34;
+  --brand-700: 117 12 27;
+  --brand-800: 94 10 22;
+  --brand-900: 74 7 17;
+
+  --canvas-bg: #fdf6f6;
+  --surface-tint: #fbf1f2;
+  --surface-border: #e8d2d5;
+  --panel-bg: rgba(255, 255, 255, 0.97);
+}
+
+.dark {
+  --canvas-bg: #0f1419;
+  --surface-tint: #171f28;
+  --surface-border: #2a3441;
+  --panel-bg: rgba(18, 24, 32, 0.96);
+}
+
+@layer base {
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--canvas-bg);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Densidad compacta opcional en tablas */
+[data-density="compact"] table td,
+[data-density="compact"] table th {
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
+}
+
+/* Patrones de fondo clínicos sutiles */
+.bg-pattern-clinical-dots {
+  background-image: radial-gradient(rgb(var(--brand-600) / 0.14) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.bg-pattern-soft-grid {
+  background-image:
+    linear-gradient(to right, rgb(var(--brand-600) / 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(var(--brand-600) / 0.08) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+
+.bg-pattern-warm-gradient {
+  background-image:
+    radial-gradient(circle at 12% 14%, rgb(var(--brand-500) / 0.12), transparent 45%),
+    radial-gradient(circle at 88% 84%, rgb(var(--brand-700) / 0.1), transparent 48%);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 3px;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #475569;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 0;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .thermal-ticket-print-area,
+  .thermal-ticket-print-area * {
+    visibility: visible;
+  }
+  .thermal-ticket-print-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 80mm;
+    max-width: 80mm;
+    margin: 0;
+    padding: 4mm;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+    font-size: 11px;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

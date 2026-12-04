@@ -1,0 +1,227 @@
+package pe.farmacia.erp.modules.reports;
+
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.io.ByteArrayOutputStream;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/reports")
+@PreAuthorize("hasAuthority('REPORTS_VIEW')")
+public class ReportController {
+
+    private final JdbcClient jdbc;
+    private final InvariantCheckService invariantCheckService;
+
+    public ReportController(JdbcClient jdbc, InvariantCheckService invariantCheckService) {
+        this.jdbc = jdbc;
+        this.invariantCheckService = invariantCheckService;
+    }
+
+    /**
+     * 1. Reporte Producto / Stock / Fecha de Vencimiento (Semaforo de Vencimientos - evolucion de TempStockFecVenc)
+     */
+    @GetMapping("/expiration-semaphore")
+    public List<Map<String, Object>> getExpirationSemaphore(
+            @RequestParam(defaultValue = "1") Long warehouseId,
+            @RequestParam(required = false) Long laboratoryId,
+            @RequestParam(defaultValue = "false") boolean includeZeroStock
+    ) {
+        String sql = """
+            SELECT p.id AS product_id, p.sku, p.name AS product_name,
+                   COALESCE(lab.short_name, lab.name, 'S/L') AS laboratory_name,
+                   u.code AS base_unit,
+                   l.id AS lot_id, l.lot_code, l.expiration_date, l.is_auto_generated,
+                   ls.stock_initial, ls.stock_base, ls.entry_date,
+                   COALESCE(sb.avg_cost, 0.0000) AS avg_cost,
+                   ROUND(ls.stock_base * COALESCE(sb.avg_cost, 0.0000), 2) AS valued_stock,
+                   (l.expiration_date - CURRENT_DATE) AS days_to_expire,
+                   CASE
+                       WHEN (l.expiration_date - CURRENT_DATE) < 0 THEN 'VENCIDO'
+                       WHEN (l.expiration_date - CURRENT_DATE) <= 30 THEN 'ROJO_30'
+                       WHEN (l.expiration_date - CURRENT_DATE) <= 90 THEN 'AMARILLO_90'
+                       ELSE 'VERDE'
+                   END AS semaphore
+            FROM lot_stock ls
+            JOIN lots l ON l.id = ls.lot_id
+            JOIN products p ON p.id = l.product_id
+            JOIN units_of_measure u ON u.id = p.base_unit_id
+            LEFT JOIN laboratories lab ON lab.id = p.laboratory_id
+            LEFT JOIN stock_balances sb ON sb.warehouse_id = ls.warehouse_id AND sb.product_id = p.id
+            WHERE ls.warehouse_id = :whId
+              AND (:includeZero = TRUE OR ls.stock_base > 0)
+              AND (:labId IS NULL OR p.laboratory_id = :labId)
+            ORDER BY l.expiration_date ASC, p.name ASC
+            """;
+
+        return jdbc.sql(sql)
+                .param("whId", warehouseId)
+                .param("includeZero", includeZeroStock)
+                .param("labId", laboratoryId)
+                .query()
+                .listOfRows();
+    }
+
+    /**
+     * Exportacion directa a Excel (.xlsx) del Semaforo de Vencimientos con Apache POI.
+     */
+    @GetMapping("/expiration-semaphore/excel")
+    public ResponseEntity<byte[]> exportExpirationSemaphoreExcel(
+            @RequestParam(defaultValue = "1") Long warehouseId,
+            @RequestParam(required = false) Long laboratoryId,
+            @RequestParam(defaultValue = "false") boolean includeZeroStock
+    ) throws Exception {
+        List<Map<String, Object>> rows = getExpirationSemaphore(warehouseId, laboratoryId, includeZeroStock);
+
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = wb.createSheet("Semaforo_Vencimientos_FEFO");
+
+            CellStyle headerStyle = wb.createCellStyle();
+            Font headerFont = wb.createFont();
+            headerFont.setBold(true);
+            headerStyle.setFont(headerFont);
+
+            String[] headers = {"SKU", "Producto", "Laboratorio", "Lote", "Fecha Venc.", "Dias Restantes", "Semaforo", "Stock Inicial", "Stock Actual", "Costo Prom.", "Valorizado (S/)"};
+            Row hRow = sheet.createRow(0);
+            for (int i = 0; i < headers.length; i++) {
+                Cell cell = hRow.createCell(i);
+                cell.setCellValue(headers[i]);
+                cell.setCellStyle(headerStyle);
+            }
+
+            int rIdx = 1;
+            for (Map<String, Object> r : rows) {
+                Row row = sheet.createRow(rIdx++);
+                row.createCell(0).setCellValue(String.valueOf(r.get("sku")));
+                row.createCell(1).setCellValue(String.valueOf(r.get("product_name")));
+                row.createCell(2).setCellValue(String.valueOf(r.get("laboratory_name")));
+                row.createCell(3).setCellValue(String.valueOf(r.get("lot_code")));
+                row.createCell(4).setCellValue(String.valueOf(r.get("expiration_date")));
+                row.createCell(5).setCellValue(((Number) r.get("days_to_expire")).intValue());
+                row.createCell(6).setCellValue(String.valueOf(r.get("semaphore")));
+                row.createCell(7).setCellValue(((Number) r.get("stock_initial")).intValue());
+                row.createCell(8).setCellValue(((Number) r.get("stock_base")).intValue());
+                row.createCell(9).setCellValue(((Number) r.get("avg_cost")).doubleValue());
+                row.createCell(10).setCellValue(((Number) r.get("valued_stock")).doubleValue());
+            }
+
+            for (int i = 0; i < headers.length; i++) {
+                sheet.autoSizeColumn(i);
+            }
+
+            wb.write(out);
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=Semaforo_Vencimientos_FEFO.xlsx")
+                    .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                    .body(out.toByteArray());
+        }
+    }
+
+    /**
+     * 2. Kardex por Lote y Fecha de Vencimiento (evolucion de FrmKarfecvenci: Modos FEFO/FIFO)
+     */
+    @GetMapping("/kardex-lots")
+    public List<Map<String, Object>> getKardexByLots(
+            @RequestParam(defaultValue = "1") Long warehouseId,
+            @RequestParam(required = false) Long productId,
+            @RequestParam(defaultValue = "FEFO") String orderMode // FEFO o FIFO
+    ) {
+        String orderBy = "FIFO".equalsIgnoreCase(orderMode)
+                ? "ls.entry_date ASC, l.expiration_date ASC, im.id ASC"
+                : "l.expiration_date ASC, ls.entry_date ASC, im.id ASC";
+
+        String sql = """
+            SELECT im.id, im.created_at, im.movement_type, im.direction,
+                   CASE im.movement_type
+                       WHEN 'OPENING' THEN 'Apertura(37)'
+                       WHEN 'PURCHASE' THEN 'Compra(02)'
+                       WHEN 'ADJUST_IN' THEN 'Reaj.Ing(08)'
+                       WHEN 'ADJUST_OUT' THEN 'Reaj.Sal(09)'
+                       WHEN 'SALE' THEN 'Venta(35)'
+                       WHEN 'CREDIT_NOTE' THEN 'NotaCred(07)'
+                       WHEN 'TRANSFER_IN' THEN 'Transf.Ing'
+                       WHEN 'TRANSFER_OUT' THEN 'Transf.Sal'
+                       ELSE im.movement_type
+                   END AS kardex_label,
+                   im.document_number,
+                   p.id AS product_id, p.sku, p.name AS product_name,
+                   l.id AS lot_id, l.lot_code, l.expiration_date,
+                   ls.entry_date, ls.stock_initial AS lot_stock_initial, ls.stock_base AS lot_stock_current,
+                   im.quantity_base, im.unit_cost,
+                   im.lot_balance_after, im.product_balance_after,
+                   u.username AS created_by_user
+            FROM inventory_movements im
+            JOIN products p ON p.id = im.product_id
+            JOIN lots l ON l.id = im.lot_id
+            JOIN lot_stock ls ON ls.warehouse_id = im.warehouse_id AND ls.lot_id = im.lot_id
+            JOIN users u ON u.id = im.created_by
+            WHERE im.warehouse_id = :whId
+              AND (:prodId IS NULL OR im.product_id = :prodId)
+            ORDER BY p.name ASC,
+            """ + orderBy + " LIMIT 300";
+
+        return jdbc.sql(sql)
+                .param("whId", warehouseId)
+                .param("prodId", productId)
+                .query()
+                .listOfRows();
+    }
+
+    /**
+     * 3. Libro Oficial de Psicotropicos DIGEMID
+     */
+    @GetMapping("/psychotropics")
+    public List<Map<String, Object>> getPsychotropicRegister() {
+        return jdbc.sql("""
+            SELECT pr.id, pr.created_at,
+                   (s.series || '-' || LPAD(s.number::text, 8, '0')) AS sale_document,
+                   p.sku, p.name AS product_name,
+                   si.quantity_base, si.unit_label,
+                   d.cmp_number, d.full_name AS doctor_name,
+                   pr.prescription_code, pr.patient_name, pr.patient_doc_number
+            FROM psychotropic_register pr
+            JOIN sale_items si ON si.id = pr.sale_item_id
+            JOIN sales s ON s.id = si.sale_id
+            JOIN products p ON p.id = si.product_id
+            JOIN doctors d ON d.id = pr.doctor_id
+            ORDER BY pr.id DESC
+            """).query().listOfRows();
+    }
+
+    /**
+     * 4. Verificador de las 4 Invariantes Contables (Skill testing-strategy #3)
+     */
+    @GetMapping("/invariants-check")
+    public Map<String, Object> verifyInvariants() {
+        return invariantCheckService.verifyAllInvariants();
+    }
+
+    /**
+     * 5. Bitacora de Auditoria con JSONB old_value / new_value y Supervisor Autorizador (Skill security-and-audit #4)
+     */
+    @GetMapping("/audit-log")
+    public List<Map<String, Object>> getAuditLog() {
+        return jdbc.sql("""
+            SELECT a.id, a.action, a.entity_table, a.entity_id,
+                   a.old_value::text AS old_value_json,
+                   a.new_value::text AS new_value_json,
+                   a.created_at,
+                   u1.username AS operator_username,
+                   u2.username AS supervisor_username,
+                   u2.full_name AS supervisor_name
+            FROM audit_log a
+            LEFT JOIN users u1 ON u1.id = a.user_id
+            LEFT JOIN users u2 ON u2.id = a.authorized_by
+            ORDER BY a.id DESC
+            LIMIT 100
+            """).query().listOfRows();
+    }
+}

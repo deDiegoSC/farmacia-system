@@ -1,0 +1,347 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, Lock } from 'lucide-react';
+import { formatDatePE } from '../../components/ui/DesignSystem';
+import { useAppShared } from '../../core/context/AppSharedContext';
+import { MdiModuleProps } from '../../core/mdi/types';
+import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import { Product } from '../../types/pharmacy';
+
+export default function InventoryModule({ windowId, params }: MdiModuleProps) {
+  const { warehouseId, dataVersion, broadcastDataChange, notify } = useAppShared();
+  const { setDirty, setMeta } = useMdiWindow(windowId);
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [adjType, setAdjType] = useState<'IN_08' | 'OUT_09' | 'OPENING_37'>('IN_08');
+  const [adjProductId, setAdjProductId] = useState<number>(() => Number(params?.productId || 1));
+  const [adjLots, setAdjLots] = useState<any[]>([]);
+  const [adjSelectedLotId, setAdjSelectedLotId] = useState<number | null>(null);
+  const [adjLotCode, setAdjLotCode] = useState<string>('');
+  const [adjExpDate, setAdjExpDate] = useState<string>('2027-12-31');
+  const [adjQtyBase, setAdjQtyBase] = useState<number>(10);
+  const [adjReason, setAdjReason] = useState<string>('Reajuste de inventario físico');
+  const [adjSupervisorPin, setAdjSupervisorPin] = useState<string>('');
+  const [hasEdits, setHasEdits] = useState<boolean>(false);
+
+  const loadProductsAndLots = useCallback(async () => {
+    try {
+      const [pRes, lRes] = await Promise.all([
+        fetch(`/api/catalog/products?q=&warehouseId=${warehouseId}`),
+        fetch(`/api/inventory/lots?warehouseId=${warehouseId}&productId=${adjProductId}`),
+      ]);
+      if (pRes.ok) setProducts(await pRes.json());
+      if (lRes.ok) {
+        const list = await lRes.json();
+        setAdjLots(list);
+        if (list.length > 0 && !list.some((x: any) => x.lot_id === adjSelectedLotId)) {
+          setAdjSelectedLotId(list[0].lot_id);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [warehouseId, adjProductId, adjSelectedLotId]);
+
+  useEffect(() => {
+    loadProductsAndLots();
+  }, [loadProductsAndLots, dataVersion]);
+
+  useEffect(() => {
+    if (params?.productId) {
+      setAdjProductId(Number(params.productId));
+    }
+  }, [params?.productId]);
+
+  useEffect(() => {
+    setDirty(
+      hasEdits,
+      `Tiene un ajuste de almacén (${adjType}) con cambios pendientes de grabar.`,
+    );
+    const prodName = products.find((p) => p.id === adjProductId)?.sku || `Prod #${adjProductId}`;
+    setMeta({ subtitle: `${adjType} · ${prodName}` });
+  }, [hasEdits, adjType, adjProductId, products, setDirty, setMeta]);
+
+  const handleAutoGenerateLot = async () => {
+    const res = await fetch(
+      `/api/inventory/auto-lot?productId=${adjProductId}&expirationDate=${adjExpDate}`,
+    );
+    if (res.ok) {
+      const data = await res.json();
+      setAdjLotCode(data.lotCode);
+      setHasEdits(true);
+    }
+  };
+
+  const handleSaveAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/inventory/adjustments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        warehouseId,
+        adjustmentType: adjType,
+        reason: adjReason,
+        userId: 1,
+        supervisorPin: adjSupervisorPin,
+        items: [
+          {
+            productId: adjProductId,
+            lotId: adjType === 'OUT_09' ? adjSelectedLotId : null,
+            lotCode: adjType === 'OUT_09' ? null : adjLotCode,
+            expirationDate: adjExpDate,
+            quantityBase: adjQtyBase,
+            unitCost: 0.5,
+          },
+        ],
+      }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      notify('ok', `Movimiento ${adjType} grabado en Kardex y Lotes correctamente.`);
+      setAdjLotCode('');
+      setAdjSupervisorPin('');
+      setHasEdits(false);
+      broadcastDataChange();
+    } else {
+      notify('err', data.message || 'Error en reajuste');
+    }
+  };
+
+  const selectedAdjLot = adjLots.find((l) => l.lot_id === adjSelectedLotId);
+  const exceedsAdjLotStock =
+    adjType === 'OUT_09' && (!selectedAdjLot || adjQtyBase > Number(selectedAdjLot.stock_base ?? 0));
+
+  return (
+    <div className="h-full overflow-y-auto p-3">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <form
+          onSubmit={handleSaveAdjustment}
+          className="lg:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3 text-xs shadow-sm"
+        >
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-2">
+            Apertura de Inventario (37) y Reajustes de Almacén (08 / 09)
+          </h2>
+
+          <div>
+            <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+              Tipo de Movimiento
+            </label>
+            <select
+              value={adjType}
+              onChange={(e) => {
+                setAdjType(e.target.value as any);
+                setHasEdits(true);
+              }}
+              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-bold"
+            >
+              <option value="IN_08">REAJUSTE DE INGRESO (08) — Incrementa Lote</option>
+              <option value="OUT_09">REAJUSTE DE SALIDA (09) — Valida Saldo y Descuenta Lote</option>
+              <option value="OPENING_37">APERTURA DE INVENTARIO (37) — Carga Inicial</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+              Medicamento
+            </label>
+            <select
+              value={adjProductId}
+              onChange={(e) => {
+                setAdjProductId(Number(e.target.value));
+                setHasEdits(true);
+              }}
+              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-medium"
+            >
+              {products.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.sku} — {p.name} (Stock actual: {p.stockBase} {p.baseUnitCode})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {adjType === 'OUT_09' ? (
+            <div>
+              <label className="text-amber-800 dark:text-amber-300 font-bold block mb-1">
+                Seleccionar Lote Existente (Fecha Venc. | Lote | Saldo Disponible)
+              </label>
+              <select
+                value={adjSelectedLotId || ''}
+                onChange={(e) => {
+                  setAdjSelectedLotId(Number(e.target.value));
+                  setHasEdits(true);
+                }}
+                className="w-full bg-amber-50 dark:bg-slate-900 border border-amber-400 dark:border-amber-600 rounded-lg px-3 py-2 text-slate-900 dark:text-amber-200 font-mono"
+              >
+                {adjLots.map((l) => (
+                  <option key={l.lot_id} value={l.lot_id}>
+                    Venc: {formatDatePE(l.expiration_date)} | Lote: {l.lot_code} | Stock: {l.stock_base} und
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                  Fecha de Vencimiento
+                </label>
+                <input
+                  type="date"
+                  value={adjExpDate}
+                  onChange={(e) => {
+                    setAdjExpDate(e.target.value);
+                    setHasEdits(true);
+                  }}
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div>
+                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                  Lote (o vacío para SL-ddMMyy)
+                </label>
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    value={adjLotCode}
+                    onChange={(e) => {
+                      setAdjLotCode(e.target.value);
+                      setHasEdits(true);
+                    }}
+                    placeholder="Ej. L2028-01"
+                    className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAutoGenerateLot}
+                    className="px-2.5 bg-brand-50 hover:bg-brand-100 dark:bg-slate-700 text-brand-700 dark:text-brand-200 border border-brand-200 dark:border-slate-600 rounded-lg font-bold shrink-0"
+                  >
+                    Auto SL
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                Cantidad (en Unidad Base)
+              </label>
+              <input
+                type="number"
+                min={1}
+                value={adjQtyBase}
+                onChange={(e) => {
+                  setAdjQtyBase(Number(e.target.value));
+                  setHasEdits(true);
+                }}
+                className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-right text-slate-900 dark:text-white font-bold tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                Motivo Obligatorio
+              </label>
+              <input
+                type="text"
+                required
+                value={adjReason}
+                onChange={(e) => {
+                  setAdjReason(e.target.value);
+                  setHasEdits(true);
+                }}
+                className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-900 dark:text-white"
+              />
+            </div>
+          </div>
+
+          {adjType === 'OUT_09' && (
+            <div>
+              <label className="text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 mb-1">
+                <Lock className="w-3.5 h-3.5 text-brand-600" />
+                PIN de Autorización Q.F. / Supervisor (Obligatorio para Ajuste a la Baja) *
+              </label>
+              <input
+                type="password"
+                required
+                value={adjSupervisorPin}
+                onChange={(e) => {
+                  setAdjSupervisorPin(e.target.value);
+                  setHasEdits(true);
+                }}
+                placeholder="PIN de supervisor (Demo: 1234)"
+                className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-900 dark:text-white font-mono"
+              />
+            </div>
+          )}
+
+          {exceedsAdjLotStock && (
+            <div
+              role="alert"
+              className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/80 border border-red-300 dark:border-red-700 text-red-800 dark:text-red-200 flex items-center gap-2 font-semibold"
+            >
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>
+                Stock insuficiente en lote {selectedAdjLot?.lot_code || 'seleccionado'}: quedan{' '}
+                <b>{selectedAdjLot?.stock_base ?? 0}</b> unidades disponibles (solicitado: {adjQtyBase}).
+              </span>
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={exceedsAdjLotStock}
+            className={`w-full py-2.5 rounded-lg font-bold shadow-sm transition-colors ${
+              exceedsAdjLotStock
+                ? 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400 cursor-not-allowed'
+                : 'bg-brand-600 hover:bg-brand-700 text-white'
+            }`}
+          >
+            {exceedsAdjLotStock
+              ? 'Bloqueado: Cantidad Excede Saldo del Lote'
+              : 'Confirmar y Grabar en Kardex Inmutable'}
+          </button>
+        </form>
+
+        <div className="lg:col-span-7 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white mb-3">
+            Lotes del Producto Seleccionado (Orden FEFO)
+          </h3>
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400">
+                <th className="py-2 px-2">Código Lote</th>
+                <th className="py-2 px-2">Fecha Venc.</th>
+                <th className="py-2 px-2">Fecha Ingreso</th>
+                <th className="py-2 px-2 text-right">Stock Inicial</th>
+                <th className="py-2 px-2 text-right">Stock Actual</th>
+                <th className="py-2 px-2">Estado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+              {adjLots.map((l) => (
+                <tr key={l.lot_id}>
+                  <td className="py-2 px-2 font-mono font-bold text-slate-900 dark:text-white">
+                    {l.lot_code}{' '}
+                    {l.is_auto_generated && (
+                      <span className="text-[10px] px-1 py-0.5 rounded bg-brand-50 text-brand-700 border border-brand-200">
+                        AUTO
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 px-2 tabular-nums">{formatDatePE(l.expiration_date)}</td>
+                  <td className="py-2 px-2 text-slate-500 tabular-nums">{formatDatePE(l.entry_date)}</td>
+                  <td className="py-2 px-2 text-right tabular-nums">{l.stock_initial}</td>
+                  <td className="py-2 px-2 text-right font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {l.stock_base}
+                  </td>
+                  <td className="py-2 px-2 font-semibold">{l.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
