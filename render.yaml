@@ -49,7 +49,4 @@ services:
       - key: BACKEND_PROTOCOL
         value: https
       - key: BACKEND_HOST
-        fromService:
-          type: web
-          name: sosfar-backend
-          property: host
+        value: sosfar-backend.onrender.com
