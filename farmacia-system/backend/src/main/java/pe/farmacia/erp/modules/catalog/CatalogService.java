@@ -576,4 +576,102 @@ public class CatalogService {
                 .query()
                 .listOfRows();
     }
+
+    @Transactional
+    public Map<String, Object> addPresentation(Long productId, CreatePresentationReq req, Long userId) {
+        if (req == null || req.unitId() == null) {
+            throw new BusinessException("La unidad de medida de la presentación es obligatoria.");
+        }
+        if (req.factorBase() == null || req.factorBase() < 1) {
+            throw new BusinessException("El factor base debe ser un entero mayor o igual a 1.");
+        }
+        if (req.priceInclIgv() == null || req.priceInclIgv().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("El PVP (Inc. IGV) debe ser mayor o igual a 0.");
+        }
+
+        Map<String, Object> prod = jdbc.sql("SELECT id, sku FROM products WHERE id = :id FOR UPDATE")
+                .param("id", productId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Producto no encontrado: #" + productId));
+
+        Long dupUnit = jdbc.sql("SELECT COUNT(*) FROM product_presentations WHERE product_id = :pid AND unit_id = :uid")
+                .param("pid", productId)
+                .param("uid", req.unitId())
+                .query(Long.class)
+                .single();
+        if (dupUnit > 0) {
+            throw new BusinessException("Este producto ya tiene registrada una presentación con esa unidad de medida.");
+        }
+
+        String cleanBarcode = (req.barcode() != null && !req.barcode().isBlank()) ? req.barcode().trim() : null;
+        if (cleanBarcode != null) {
+            Long dupBc = jdbc.sql("SELECT COUNT(*) FROM product_barcodes WHERE barcode = :bc")
+                    .param("bc", cleanBarcode)
+                    .query(Long.class)
+                    .single();
+            if (dupBc > 0) {
+                throw new BusinessException("El código de barras '" + cleanBarcode + "' ya está asignado a otra presentación.");
+            }
+        }
+
+        boolean isDef = Boolean.TRUE.equals(req.isDefaultSale());
+        if (isDef) {
+            jdbc.sql("UPDATE product_presentations SET is_default_sale = FALSE WHERE product_id = :pid AND is_default_sale = TRUE")
+                    .param("pid", productId)
+                    .update();
+        }
+
+        BigDecimal normalizedPrice = req.priceInclIgv().setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+        Long presId = jdbc.sql("""
+            INSERT INTO product_presentations (product_id, unit_id, factor_base, price_incl_igv, is_default_sale)
+            VALUES (:pid, :uid, :factor, :price, :isDef)
+            RETURNING id
+            """)
+                .param("pid", productId)
+                .param("uid", req.unitId())
+                .param("factor", req.factorBase())
+                .param("price", normalizedPrice)
+                .param("isDef", isDef)
+                .query(Long.class)
+                .single();
+
+        if (cleanBarcode != null) {
+            jdbc.sql("INSERT INTO product_barcodes (presentation_id, barcode) VALUES (:presId, :bc)")
+                    .param("presId", presId)
+                    .param("bc", cleanBarcode)
+                    .update();
+        }
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        jdbc.sql("""
+            INSERT INTO price_history (presentation_id, old_price, new_price, changed_by)
+            VALUES (:presId, NULL, :newPrice, :userId)
+            """)
+                .param("presId", presId)
+                .param("newPrice", normalizedPrice)
+                .param("userId", effectiveUser)
+                .update();
+
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "PRESENTATION_CREATED",
+                "product_presentations",
+                presId,
+                null,
+                Map.of(
+                        "productId", productId,
+                        "sku", prod.get("sku"),
+                        "unitId", req.unitId(),
+                        "factorBase", req.factorBase(),
+                        "priceInclIgv", normalizedPrice,
+                        "isDefaultSale", isDef
+                )
+        );
+
+        return Map.of("id", presId, "productId", productId, "status", "CREATED");
+    }
 }

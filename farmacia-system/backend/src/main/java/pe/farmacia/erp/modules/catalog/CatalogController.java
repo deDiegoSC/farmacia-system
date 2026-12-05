@@ -74,6 +74,17 @@ public class CatalogController {
         return catalogService.updateProduct(productId, req, uid);
     }
 
+    @PostMapping("/products/{productId}/presentations")
+    @PreAuthorize("hasAuthority('CATALOG_WRITE')")
+    public Map<String, Object> addPresentation(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @PathVariable Long productId,
+            @RequestBody CatalogService.CreatePresentationReq req
+    ) {
+        Long uid = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
+        return catalogService.addPresentation(productId, req, uid);
+    }
+
     @PatchMapping("/presentations/{presentationId}/price")
     @PreAuthorize("hasAuthority('CATALOG_WRITE')")
     public Map<String, Object> updatePresentationPrice(

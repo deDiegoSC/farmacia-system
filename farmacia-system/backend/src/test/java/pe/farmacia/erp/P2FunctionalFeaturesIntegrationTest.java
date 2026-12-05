@@ -9,12 +9,14 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import pe.farmacia.erp.modules.auth.AuthenticatedUser;
 import pe.farmacia.erp.modules.auth.JwtTokenService;
 import pe.farmacia.erp.modules.catalog.CatalogService;
@@ -35,6 +37,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -72,6 +76,9 @@ class P2FunctionalFeaturesIntegrationTest {
 
     @Autowired
     private InvariantCheckService invariantCheckService;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     private AuthenticatedUser adminUser;
 
@@ -286,7 +293,70 @@ class P2FunctionalFeaturesIntegrationTest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
+    void shouldUpdateProductAndAddNewPresentationWithDefaultSwitch() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        Long productId = catalogService.createProduct(new CatalogService.CreateProductRequest(
+                "P2-EDIT-" + suffix,
+                "PRODUCTO ORIGINAL " + suffix,
+                1L, 1L, 1L, 1L,
+                true, "GRAVADO", new BigDecimal("5.00"), BigDecimal.ZERO,
+                10, "A-01", "RS-ORIG-" + suffix, false, false,
+                List.of(new CatalogService.CreatePresentationReq(1L, 1, new BigDecimal("2.00"), true, null)),
+                List.of()
+        ), 1L);
+
+        String token = jwtTokenService.generateAccessToken(adminUser);
+
+        mockMvc.perform(put("/api/v1/catalog/products/" + productId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "PRODUCTO EDITADO " + suffix,
+                                "shelfLocation", "Z-99",
+                                "maxDiscountPct", new BigDecimal("12.00"),
+                                "minStock", 25
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UPDATED"));
+
+        String barcode = "77599" + ThreadLocalRandom.current().nextInt(100000, 999999);
+        mockMvc.perform(post("/api/v1/catalog/products/" + productId + "/presentations")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "unitId", 2,
+                                "factorBase", 10,
+                                "priceInclIgv", new BigDecimal("18.50"),
+                                "isDefaultSale", true,
+                                "barcode", barcode
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CREATED"));
+
+        Map<String, Object> updatedProd = jdbc.sql("""
+            SELECT name, shelf_location, max_discount_pct, min_stock FROM products WHERE id = :id
+            """).param("id", productId).query().singleRow();
+        assertEquals("PRODUCTO EDITADO " + suffix, updatedProd.get("name"));
+        assertEquals("Z-99", updatedProd.get("shelf_location"));
+        assertEquals(25, ((Number) updatedProd.get("min_stock")).intValue());
+
+        List<Map<String, Object>> presRows = jdbc.sql("""
+            SELECT id, unit_id, factor_base, price_incl_igv, is_default_sale
+            FROM product_presentations WHERE product_id = :pid ORDER BY factor_base ASC
+            """).param("pid", productId).query().listOfRows();
+        assertEquals(2, presRows.size());
+        assertFalse(Boolean.TRUE.equals(presRows.get(0).get("is_default_sale")));
+        assertTrue(Boolean.TRUE.equals(presRows.get(1).get("is_default_sale")));
+        assertEquals(0, new BigDecimal("18.50").compareTo((BigDecimal) presRows.get(1).get("price_incl_igv")));
+
+        Long bcCount = jdbc.sql("SELECT COUNT(*) FROM product_barcodes WHERE barcode = :bc")
+                .param("bc", barcode).query(Long.class).single();
+        assertEquals(1L, bcCount);
+    }
+
+    @Test
+    @Order(7)
     void allFourAccountingInvariantsRemainHealthyAfterP2Operations() {
         Map<String, Object> result = invariantCheckService.verifyAllInvariants();
         assertTrue(Boolean.TRUE.equals(result.get("allHealthy")),

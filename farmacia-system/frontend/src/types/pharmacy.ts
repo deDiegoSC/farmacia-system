@@ -22,7 +22,9 @@ export interface Product {
   id: number;
   sku: string;
   name: string;
+  laboratoryId?: number;
   laboratoryName: string;
+  therapeuticActionId?: number;
   therapeuticActionName: string;
   baseUnitCode: string;
   allowFraction: boolean;

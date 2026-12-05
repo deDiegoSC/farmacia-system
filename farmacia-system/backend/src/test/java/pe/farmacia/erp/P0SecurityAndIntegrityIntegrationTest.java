@@ -136,6 +136,21 @@ class P0SecurityAndIntegrityIntegrationTest {
 
     @Test
     void shouldEnforceFacturaRucCreditLimitDiscountPinOrderLockAndPerRegisterSeries() {
+        // Asegurar stock disponible de PROD-0001 tras ejecuciones repetidas sobre la BD de test sin romper invariantes
+        Integer currentStockBase = jdbc.sql("""
+            SELECT COALESCE(stock_base, 0) FROM stock_balances WHERE warehouse_id = 1 AND product_id = 1
+            """).query(Integer.class).optional().orElse(0);
+        if (currentStockBase < 200) {
+            purchaseController.registerPurchase(adminUser, new PurchaseController.CreatePurchaseReq(
+                    1L, 1L, "FACTURA", "F098", String.valueOf(System.currentTimeMillis() % 1000000),
+                    LocalDate.now(), "PEN", BigDecimal.ONE, 1L,
+                    List.of(new PurchaseController.PurchaseItemReq(
+                            1L, 3L, "P0-REP-" + System.currentTimeMillis(), LocalDate.now().plusYears(2),
+                            5, 0, new BigDecimal("12.93"), BigDecimal.ZERO, BigDecimal.ZERO
+                    ))
+            ));
+        }
+
         // 1. FACTURA con CLIENTE VARIOS (id=1, doc_type='0') debe rechazarse
         var facturaVariosReq = new SaleController.CreateSaleReq(
                 1L, 1L, null, null, "FACTURA", 1L, null, null, UUID.randomUUID().toString(),

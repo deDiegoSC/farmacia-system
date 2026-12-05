@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Boxes, Edit3, FileSpreadsheet, History, Package, ShieldCheck } from 'lucide-react';
+import { Boxes, Edit3, FileSpreadsheet, History, Package, Plus, ShieldCheck } from 'lucide-react';
 import {
   formatDatePE,
   formatPEN,
@@ -15,7 +15,7 @@ import { parseJsonSafe } from '../../core/utils/uuid';
 import { Product } from '../../types/pharmacy';
 
 export default function ProductDetailModule({ windowId, params }: MdiModuleProps) {
-  const { warehouseId, dataVersion, notify, hasPermission, broadcastDataChange } = useAppShared();
+  const { warehouseId, dataVersion, masters, notify, hasPermission, broadcastDataChange } = useAppShared();
   const { openModule, setDirty, setMeta } = useMdiWindow(windowId);
   const canWriteCatalog = hasPermission('CATALOG_WRITE');
 
@@ -28,6 +28,146 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
   const [editingPres, setEditingPres] = useState<any | null>(null);
   const [newPriceInput, setNewPriceInput] = useState<string>('');
   const [savingPrice, setSavingPrice] = useState<boolean>(false);
+
+  const [editProdModalOpen, setEditProdModalOpen] = useState<boolean>(false);
+  const [savingProduct, setSavingProduct] = useState<boolean>(false);
+  const [editProdForm, setEditProdForm] = useState({
+    name: '',
+    laboratoryId: 0,
+    therapeuticActionId: 0,
+    allowFraction: true,
+    maxDiscountPct: '0',
+    incentivePerPack: '0',
+    minStock: '0',
+    shelfLocation: '',
+    sanitaryRegistration: '',
+    isPsychotropic: false,
+    requiresPrescription: false,
+  });
+
+  const [addPresModalOpen, setAddPresModalOpen] = useState<boolean>(false);
+  const [savingNewPres, setSavingNewPres] = useState<boolean>(false);
+  const [newPresForm, setNewPresForm] = useState({
+    unitId: 0,
+    factorBase: '10',
+    priceInclIgv: '10.00',
+    barcode: '',
+    isDefaultSale: false,
+  });
+
+  const openEditProductModal = () => {
+    if (!product) return;
+    setEditProdForm({
+      name: product.name || '',
+      laboratoryId: product.laboratoryId || masters.laboratories[0]?.id || 1,
+      therapeuticActionId: product.therapeuticActionId || masters.therapeuticActions[0]?.id || 1,
+      allowFraction: Boolean(product.allowFraction),
+      maxDiscountPct: String(product.maxDiscountPct ?? 0),
+      incentivePerPack: String(product.incentivePerPack ?? 0),
+      minStock: String(product.minStock ?? 0),
+      shelfLocation: product.shelfLocation || '',
+      sanitaryRegistration: product.sanitaryRegistration || '',
+      isPsychotropic: Boolean(product.isPsychotropic),
+      requiresPrescription: Boolean(product.requiresPrescription),
+    });
+    setEditProdModalOpen(true);
+  };
+
+  const handleSaveProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!product || !editProdForm.name.trim()) {
+      notify('err', 'El nombre del producto es obligatorio.');
+      return;
+    }
+    setSavingProduct(true);
+    try {
+      const res = await fetch(`/api/catalog/products/${product.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: editProdForm.name.trim(),
+          laboratoryId: Number(editProdForm.laboratoryId) || null,
+          therapeuticActionId: Number(editProdForm.therapeuticActionId) || null,
+          allowFraction: editProdForm.allowFraction,
+          maxDiscountPct: Number(editProdForm.maxDiscountPct || 0),
+          incentivePerPack: Number(editProdForm.incentivePerPack || 0),
+          minStock: Number(editProdForm.minStock || 0),
+          shelfLocation: editProdForm.shelfLocation.trim(),
+          sanitaryRegistration: editProdForm.sanitaryRegistration.trim(),
+          isPsychotropic: editProdForm.isPsychotropic,
+          requiresPrescription: editProdForm.requiresPrescription,
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        notify('err', data?.message || 'No se pudo actualizar el producto.');
+        return;
+      }
+      notify('ok', `Producto ${product.sku} actualizado correctamente.`);
+      setEditProdModalOpen(false);
+      broadcastDataChange();
+    } catch {
+      notify('err', 'Error de conexión al actualizar producto.');
+    } finally {
+      setSavingProduct(false);
+    }
+  };
+
+  const openAddPresModal = () => {
+    if (!product) return;
+    const usedUnitIds = new Set(product.presentations.map((pr) => pr.unitId));
+    const availableUnits = masters.units.filter((u: any) => !usedUnitIds.has(u.id));
+    setNewPresForm({
+      unitId: availableUnits[0]?.id || masters.units[0]?.id || 1,
+      factorBase: '10',
+      priceInclIgv: '10.00',
+      barcode: '',
+      isDefaultSale: false,
+    });
+    setAddPresModalOpen(true);
+  };
+
+  const handleAddPresentation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!product) return;
+    const factor = Number(newPresForm.factorBase);
+    const price = Number(newPresForm.priceInclIgv);
+    if (!Number.isInteger(factor) || factor < 1) {
+      notify('err', 'El factor base debe ser un número entero mayor o igual a 1.');
+      return;
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      notify('err', 'Ingrese un PVP válido mayor o igual a 0.');
+      return;
+    }
+    setSavingNewPres(true);
+    try {
+      const res = await fetch(`/api/catalog/products/${product.id}/presentations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          unitId: Number(newPresForm.unitId),
+          factorBase: factor,
+          priceInclIgv: price,
+          isDefaultSale: newPresForm.isDefaultSale,
+          barcode: newPresForm.barcode.trim() || null,
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        notify('err', data?.message || 'No se pudo agregar la presentación.');
+        return;
+      }
+      notify('ok', 'Nueva presentación agregada al producto.');
+      setAddPresModalOpen(false);
+      broadcastDataChange();
+      loadPriceHistory(product.id);
+    } catch {
+      notify('err', 'Error de conexión al agregar presentación.');
+    } finally {
+      setSavingNewPres(false);
+    }
+  };
 
   const loadPriceHistory = async (prodId: number) => {
     try {
@@ -100,7 +240,10 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
       .then((r) => (r.ok ? r.json() : []))
       .then((list: Product[]) => {
         const refreshed = list.find((item) => item.id === initialProduct.id);
-        if (refreshed) setProduct(refreshed);
+        if (refreshed) {
+          setProduct(refreshed);
+          setMeta({ title: `Ficha: ${refreshed.sku}`, subtitle: refreshed.name });
+        }
       })
       .catch(() => {});
   }, [initialProduct, warehouseId, dataVersion, setMeta]);
@@ -151,6 +294,16 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
             minStock={product.minStock}
             unitCode={product.baseUnitCode}
           />
+          {canWriteCatalog && (
+            <button
+              type="button"
+              onClick={openEditProductModal}
+              className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 font-bold border border-slate-300 dark:border-slate-600 inline-flex items-center gap-1.5"
+            >
+              <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+              Editar Producto
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
@@ -185,9 +338,20 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <div className="lg:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm space-y-3">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-2">
-            Presentaciones Comerciales y COSP
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-2">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Presentaciones Comerciales y COSP
+            </h3>
+            {canWriteCatalog && (
+              <button
+                type="button"
+                onClick={openAddPresModal}
+                className="inline-flex items-center gap-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white px-2.5 py-1 text-[11px] font-bold"
+              >
+                <Plus className="w-3 h-3" aria-hidden="true" /> Agregar Presentación
+              </button>
+            )}
+          </div>
           <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
             <span className="text-slate-600 dark:text-slate-300 font-semibold">
               Costo Promedio Ponderado (COSP / {product.baseUnitCode}):
@@ -211,7 +375,12 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
               {product.presentations.map((pr) => (
                 <tr key={pr.id}>
                   <td className="py-1.5 px-2 font-bold">
-                    {pr.unitName} ({pr.unitCode})
+                    <div>{pr.unitName} ({pr.unitCode})</div>
+                    {pr.isDefaultSale && (
+                      <span className="inline-block mt-0.5 px-1.5 py-0 rounded bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 text-[10px] font-semibold">
+                        Predeterminada POS
+                      </span>
+                    )}
                   </td>
                   <td className="py-1.5 px-2 text-right tabular-nums">×{pr.factorBase}</td>
                   <td className="py-1.5 px-2 font-mono">{pr.barcode || '—'}</td>
@@ -396,6 +565,252 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
           </table>
         </div>
       </div>
+
+      <Modal
+        open={editProdModalOpen}
+        onClose={() => setEditProdModalOpen(false)}
+        title={`Editar Producto — ${product.sku}`}
+        maxWidth="max-w-xl"
+      >
+        <form onSubmit={handleSaveProduct} className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="edit-prod-name" className="block font-semibold mb-1">Nombre Comercial *</label>
+            <input
+              id="edit-prod-name"
+              required
+              autoFocus
+              value={editProdForm.name}
+              onChange={(e) => setEditProdForm((f) => ({ ...f, name: e.target.value }))}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="edit-prod-lab" className="block font-semibold mb-1">Laboratorio</label>
+              <select
+                id="edit-prod-lab"
+                value={editProdForm.laboratoryId}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, laboratoryId: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              >
+                {masters.laboratories.map((l: any) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="edit-prod-ta" className="block font-semibold mb-1">Acción Terapéutica</label>
+              <select
+                id="edit-prod-ta"
+                value={editProdForm.therapeuticActionId}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, therapeuticActionId: Number(e.target.value) }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              >
+                {masters.therapeuticActions.map((t: any) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label htmlFor="edit-prod-desc" className="block font-semibold mb-1">Desc. Máx (%)</label>
+              <input
+                id="edit-prod-desc"
+                type="number"
+                step="0.5"
+                min="0"
+                max="100"
+                value={editProdForm.maxDiscountPct}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, maxDiscountPct: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-prod-inc" className="block font-semibold mb-1">Incentivo (S/)</label>
+              <input
+                id="edit-prod-inc"
+                type="number"
+                step="0.10"
+                min="0"
+                value={editProdForm.incentivePerPack}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, incentivePerPack: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-prod-min" className="block font-semibold mb-1">Stock Mínimo</label>
+              <input
+                id="edit-prod-min"
+                type="number"
+                min="0"
+                value={editProdForm.minStock}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, minStock: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="edit-prod-shelf" className="block font-semibold mb-1">Ubicación Anaquel</label>
+              <input
+                id="edit-prod-shelf"
+                value={editProdForm.shelfLocation}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, shelfLocation: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-prod-san" className="block font-semibold mb-1">Reg. Sanitario DIGEMID</label>
+              <input
+                id="edit-prod-san"
+                value={editProdForm.sanitaryRegistration}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, sanitaryRegistration: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editProdForm.allowFraction}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, allowFraction: e.target.checked }))}
+              />
+              Venta Fraccionable
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editProdForm.isPsychotropic}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, isPsychotropic: e.target.checked }))}
+              />
+              Psicotrópico (DIGEMID)
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editProdForm.requiresPrescription}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, requiresPrescription: e.target.checked }))}
+              />
+              Requiere Receta
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setEditProdModalOpen(false)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingProduct}
+              className="rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold px-4 py-1.5 disabled:opacity-50"
+            >
+              {savingProduct ? 'Guardando...' : 'Guardar Cambios'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={addPresModalOpen}
+        onClose={() => setAddPresModalOpen(false)}
+        title={`Agregar Presentación — ${product.sku}`}
+        subtitle={`Unidad base del producto: ${product.baseUnitCode}`}
+        maxWidth="max-w-md"
+      >
+        <form onSubmit={handleAddPresentation} className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="add-pres-unit" className="block font-semibold mb-1">Unidad de Presentación *</label>
+            <select
+              id="add-pres-unit"
+              value={newPresForm.unitId}
+              onChange={(e) => setNewPresForm((f) => ({ ...f, unitId: Number(e.target.value) }))}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+            >
+              {masters.units.map((u: any) => {
+                const alreadyExists = product.presentations.some((pr) => pr.unitId === u.id);
+                return (
+                  <option key={u.id} value={u.id} disabled={alreadyExists}>
+                    {u.name} ({u.code}){alreadyExists ? ' — ya registrada' : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="add-pres-factor" className="block font-semibold mb-1">
+                Factor Base ({product.baseUnitCode}) *
+              </label>
+              <input
+                id="add-pres-factor"
+                type="number"
+                min="1"
+                step="1"
+                required
+                value={newPresForm.factorBase}
+                onChange={(e) => setNewPresForm((f) => ({ ...f, factorBase: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums font-bold"
+              />
+            </div>
+            <div>
+              <label htmlFor="add-pres-price" className="block font-semibold mb-1">PVP (Inc. IGV, S/) *</label>
+              <input
+                id="add-pres-price"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                value={newPresForm.priceInclIgv}
+                onChange={(e) => setNewPresForm((f) => ({ ...f, priceInclIgv: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 tabular-nums font-bold"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="add-pres-barcode" className="block font-semibold mb-1">Código de Barras (opcional)</label>
+            <input
+              id="add-pres-barcode"
+              value={newPresForm.barcode}
+              onChange={(e) => setNewPresForm((f) => ({ ...f, barcode: e.target.value }))}
+              placeholder="Ej. 7750000123456"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
+            />
+          </div>
+          <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+            <input
+              type="checkbox"
+              checked={newPresForm.isDefaultSale}
+              onChange={(e) => setNewPresForm((f) => ({ ...f, isDefaultSale: e.target.checked }))}
+            />
+            Marcar como presentación predeterminada en POS
+          </label>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setAddPresModalOpen(false)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={savingNewPres}
+              className="rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold px-4 py-1.5 disabled:opacity-50"
+            >
+              {savingNewPres ? 'Guardando...' : 'Agregar Presentación'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
