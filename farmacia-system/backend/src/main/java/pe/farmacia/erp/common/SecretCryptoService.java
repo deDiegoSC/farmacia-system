@@ -1,6 +1,8 @@
 package pe.farmacia.erp.common;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Cipher;
@@ -16,7 +18,7 @@ import java.util.Base64;
 
 /**
  * Cifrado autenticado AES-256-GCM en reposo para credenciales SOL y certificados PKCS#12.
- * Usa llave maestra externa APP_CRYPTO_KEY o fallback a security.jwt.secret derivada por SHA-256.
+ * En produccion exige una llave maestra dedicada APP_CRYPTO_KEY (>= 32 bytes).
  */
 @Service
 public class SecretCryptoService {
@@ -28,10 +30,35 @@ public class SecretCryptoService {
     private final SecretKey secretKey;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public SecretCryptoService(
-            @Value("${APP_CRYPTO_KEY:${security.jwt.secret}}") String rawMasterKey
-    ) {
+    public SecretCryptoService(String rawMasterKey) {
+        if (rawMasterKey == null || rawMasterKey.isBlank()) {
+            throw new IllegalStateException("APP_CRYPTO_KEY no puede estar vacia.");
+        }
         this.secretKey = deriveKey(rawMasterKey);
+    }
+
+    @Autowired
+    public SecretCryptoService(
+            @Value("${APP_CRYPTO_KEY:}") String appCryptoKey,
+            @Value("${security.jwt.secret:}") String jwtSecret,
+            Environment env
+    ) {
+        boolean isDevOrTest = env != null && Arrays.stream(env.getActiveProfiles())
+                .anyMatch(p -> "dev".equalsIgnoreCase(p) || "test".equalsIgnoreCase(p));
+
+        String resolved = (appCryptoKey != null && !appCryptoKey.isBlank()) ? appCryptoKey : null;
+        if (!isDevOrTest) {
+            if (resolved == null || resolved.getBytes(StandardCharsets.UTF_8).length < 32) {
+                throw new IllegalStateException(
+                        "APP_CRYPTO_KEY debe configurarse con al menos 32 bytes en produccion.");
+            }
+        } else if (resolved == null) {
+            resolved = (jwtSecret != null && !jwtSecret.isBlank()) ? jwtSecret : null;
+        }
+        if (resolved == null) {
+            throw new IllegalStateException("Debe configurar APP_CRYPTO_KEY (o JWT_SECRET en dev/test).");
+        }
+        this.secretKey = deriveKey(resolved);
     }
 
     private SecretKey deriveKey(String raw) {

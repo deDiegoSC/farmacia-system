@@ -47,7 +47,7 @@ flowchart LR
     end
 
     subgraph Datos["Capa de Datos e Integraciones"]
-        DB[("PostgreSQL 18 / 16+ (Flyway Migrations + pg_trgm)")]
+        DB[("PostgreSQL 16+ (Flyway Migrations + pg_trgm)")]
         SUNAT["OSE / SUNAT (Boletas, Facturas, NC, GRE)"]
         RENIEC["API DNI / RUC (RENIEC / SUNAT)"]
     end
@@ -66,7 +66,7 @@ flowchart LR
 ```
 
 ### Stack Definitivo Elegido
-* **Base de Datos:** **PostgreSQL 16/18** (soporte nativo para `SELECT ... FOR UPDATE`, índices parciales, `JSONB` para auditoría y `pg_trgm` para búsqueda instantánea de medicamentos en < 20 ms) gestionado con **Flyway Migrations**.
+* **Base de Datos:** **PostgreSQL 16** (soporte nativo para `SELECT ... FOR UPDATE`, índices parciales, `JSONB` para auditoría y `pg_trgm` para búsqueda instantánea de medicamentos en < 20 ms) gestionado con **Flyway Migrations**.
 * **Backend:** **Java 21 LTS + Spring Boot 3.4** estructurado como **Monolito Modular** (módulos: `catalog`, `inventory`, `purchases`, `orders`, `sales`, `customers`, `users`, `billing`, `reports`).
   * **Acceso a Datos Híbrido:** **Spring Data JPA (Hibernate)** para operaciones transaccionales limpias (`@Lock(LockModeType.PESSIMISTIC_WRITE)`) + **Consultas SQL Nativas** para Kardex por Lote, Semáforo de Vencimientos y Reportes Valorados (sin tablas `TEMPORAL`).
   * **Exactitud Financiera:** uso estricto de `BigDecimal` para precios, fracciones, IGV y Costo Promedio Ponderado (`COSP`).

@@ -7,9 +7,11 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import pe.farmacia.erp.common.SecretCryptoService;
 import pe.farmacia.erp.modules.auth.AuthenticatedUser;
 import pe.farmacia.erp.modules.auth.JwtTokenService;
 import pe.farmacia.erp.modules.billing.SunatCryptoAndSignerTest;
@@ -342,5 +344,41 @@ class AdminAndOpenApiIntegrationTest {
                                 "password", "AdminReset#3"
                         ))))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void prodProfileRejectsMissingOrWeakSecretsFailFast() {
+        MockEnvironment prodEnv = new MockEnvironment();
+        prodEnv.setActiveProfiles("prod");
+
+        assertThrows(IllegalStateException.class, () ->
+                new JwtTokenService(objectMapper, "", 30, 12, prodEnv)
+        );
+        assertThrows(IllegalStateException.class, () ->
+                new JwtTokenService(objectMapper, "too-short", 30, 12, prodEnv)
+        );
+        assertThrows(IllegalStateException.class, () ->
+                new JwtTokenService(objectMapper,
+                        "SosfarFarmaciaErpJwtSecretKey2026UltraSeguraMinimo64Caracteres123456",
+                        30, 12, prodEnv)
+        );
+        assertThrows(IllegalStateException.class, () ->
+                new SecretCryptoService("", "ValidJwtSecretWithMoreThan32CharactersLength2026!", prodEnv)
+        );
+        assertThrows(IllegalStateException.class, () ->
+                new SecretCryptoService("short-crypto-key", "ValidJwtSecretWithMoreThan32CharactersLength2026!", prodEnv)
+        );
+
+        assertDoesNotThrow(() ->
+                new JwtTokenService(objectMapper,
+                        "ProdUniqueJwtSecretKeyGeneratedExternally2026!@#$%",
+                        30, 12, prodEnv)
+        );
+        assertDoesNotThrow(() ->
+                new SecretCryptoService(
+                        "ProdUniqueAesMasterCryptoKeyGeneratedExternally2026!",
+                        "ProdUniqueJwtSecretKeyGeneratedExternally2026!@#$%",
+                        prodEnv)
+        );
     }
 }

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -430,5 +431,33 @@ class P0SecurityAndIntegrityIntegrationTest {
 
         mockMvc.perform(get("/api/reports/audit-log").header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldBlockUpdateDeleteAndTruncateOnImmutableKardexViaTriggers() {
+        Long anyMovementId = jdbc.sql("SELECT id FROM inventory_movements ORDER BY id ASC LIMIT 1")
+                .query(Long.class).single();
+
+        DataAccessException updEx = assertThrows(DataAccessException.class, () ->
+                jdbc.sql("UPDATE inventory_movements SET quantity_base = quantity_base + 1 WHERE id = :id")
+                        .param("id", anyMovementId)
+                        .update()
+        );
+        assertTrue(updEx.getMessage() != null && updEx.getMessage().contains("append-only"),
+                "Trigger debe bloquear UPDATE en inventory_movements");
+
+        DataAccessException delEx = assertThrows(DataAccessException.class, () ->
+                jdbc.sql("DELETE FROM inventory_movements WHERE id = :id")
+                        .param("id", anyMovementId)
+                        .update()
+        );
+        assertTrue(delEx.getMessage() != null && delEx.getMessage().contains("append-only"),
+                "Trigger debe bloquear DELETE en inventory_movements");
+
+        DataAccessException truncEx = assertThrows(DataAccessException.class, () ->
+                jdbc.sql("TRUNCATE TABLE inventory_movements").update()
+        );
+        assertTrue(truncEx.getMessage() != null && truncEx.getMessage().contains("append-only"),
+                "Trigger debe bloquear TRUNCATE en inventory_movements");
     }
 }

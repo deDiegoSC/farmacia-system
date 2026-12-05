@@ -2,8 +2,8 @@ databases:
   - name: sosfar-db
     plan: free
     databaseName: farmacia_erp
-    user: sosfar_user
-    postgresMajorVersion: "14"
+    user: sosfar_migrator
+    postgresMajorVersion: "16"
 
 services:
   - type: web
@@ -14,9 +14,8 @@ services:
     dockerContext: ./farmacia-system/backend
     healthCheckPath: /actuator/health
     envVars:
-      # Nota: en produccion real cambiar SPRING_PROFILES_ACTIVE a 'prod' luego de aprovisionar usuarios con Argon2id real
       - key: SPRING_PROFILES_ACTIVE
-        value: dev
+        value: prod
       - key: CORS_ALLOWED_ORIGINS
         value: https://sosfar-frontend.onrender.com
       - key: DB_HOST
@@ -31,6 +30,9 @@ services:
         fromDatabase:
           name: sosfar-db
           property: database
+      # Nota: tras ejecutar database/prod_least_privilege_role.sql en sosfar-db,
+      # configurar DB_USER=sosfar_app y DB_PASSWORD con la clave de sosfar_app,
+      # manteniendo DB_MIGRATOR_USER / DB_MIGRATOR_PASSWORD para Flyway.
       - key: DB_USER
         fromDatabase:
           name: sosfar-db
@@ -41,6 +43,12 @@ services:
           property: password
       - key: JWT_SECRET
         generateValue: true
+      - key: APP_CRYPTO_KEY
+        generateValue: true
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_ADMIN_PIN
+        sync: false
 
   - type: web
     name: sosfar-frontend

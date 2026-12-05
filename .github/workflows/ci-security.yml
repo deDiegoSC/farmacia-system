@@ -1,0 +1,80 @@
+name: CI & Dependency Security Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Auditoria semanal de vulnerabilidades
+    - cron: '0 6 * * 1'
+
+jobs:
+  backend-test:
+    name: Backend Java 21 + PostgreSQL 16 Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: farmacia_erp_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ephemeral_pg_password_2026
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d farmacia_erp_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run Maven Integration & ArchUnit Tests
+        working-directory: farmacia-system/backend
+        env:
+          TEST_DB_URL: jdbc:postgresql://localhost:5433/farmacia_erp_test
+          TEST_DB_USER: postgres
+          TEST_DB_PASSWORD: ci_ephemeral_pg_password_2026
+          TEST_JWT_SECRET: CiOnlyJwtSecretKeyWithMoreThan32BytesLength2026!
+        run: mvn -B test
+
+  frontend-test-and-audit:
+    name: Frontend Build, Unit Tests & npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: farmacia-system/frontend/package-lock.json
+      - name: Install, Test, Build & Security Audit
+        working-directory: farmacia-system/frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm run audit
+          npm run audit:all || true
+
+  backend-owasp-audit:
+    name: OWASP Dependency-Check (Maven)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Run OWASP Dependency-Check (CVSS >= 7)
+        working-directory: farmacia-system/backend
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        run: mvn -B org.owasp:dependency-check-maven:check -Psecurity-audit

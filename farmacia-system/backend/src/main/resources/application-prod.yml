@@ -1,0 +1,33 @@
+# Configuracion estricta de produccion: exige secretos explicito y rol runtime de minimo privilegio
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://${DB_HOST}:${DB_PORT:5432}/${DB_NAME:farmacia_erp}}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+    user: ${DB_MIGRATOR_USER:${DB_USER}}
+    password: ${DB_MIGRATOR_PASSWORD:${DB_PASSWORD}}
+
+APP_CRYPTO_KEY: ${APP_CRYPTO_KEY}
+
+security:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  jwt:
+    secret: ${JWT_SECRET}
+    access-token-minutes: ${JWT_ACCESS_MINUTES:30}
+    refresh-token-hours: ${JWT_REFRESH_HOURS:12}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+server:
+  error:
+    include-stacktrace: never
+    include-message: never

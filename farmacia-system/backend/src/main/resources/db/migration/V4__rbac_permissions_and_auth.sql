@@ -71,15 +71,3 @@ INSERT INTO role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM roles r JOIN permissions p ON p.code IN (
   'INVENTORY_READ', 'INVENTORY_ADJUST', 'INVENTORY_TRANSFER', 'PURCHASES_MANAGE', 'CATALOG_READ', 'REPORTS_VIEW'
 ) WHERE r.code = 'ALMACEN';
-
--- Usuario demo almacen1 para probar los 5 roles
-INSERT INTO users (username, password_hash, supervisor_pin_hash, full_name, dni, default_branch_id)
-VALUES ('almacen1', 'PENDING_ARGON2', NULL, 'Almacenero Principal', '40000005', 1)
-ON CONFLICT (username) DO NOTHING;
-
-INSERT INTO user_roles (user_id, role_id)
-SELECT u.id, r.id
-FROM users u
-JOIN roles r ON r.code = 'ALMACEN'
-WHERE u.username = 'almacen1'
-ON CONFLICT DO NOTHING;

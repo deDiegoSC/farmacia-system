@@ -50,25 +50,24 @@ public class JwtTokenService {
     @Autowired
     public JwtTokenService(
             ObjectMapper objectMapper,
-            @Value("${security.jwt.secret:SosfarFarmaciaErpJwtSecretKey2026UltraSeguraMinimo64Caracteres123456}") String secret,
+            @Value("${security.jwt.secret}") String secret,
             @Value("${security.jwt.access-token-minutes:30}") long accessTokenMinutes,
             @Value("${security.jwt.refresh-token-hours:12}") long refreshTokenHours,
             Environment env
     ) {
+        if (secret == null || secret.isBlank() || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException("security.jwt.secret (JWT_SECRET) debe configurarse con al menos 32 bytes.");
+        }
         if (env != null) {
             boolean nonProdProfile = Arrays.stream(env.getActiveProfiles())
                     .anyMatch(p -> "dev".equalsIgnoreCase(p) || "test".equalsIgnoreCase(p));
-            if (!nonProdProfile) {
-                if (secret == null || secret.isBlank()
-                        || DEFAULT_DEV_SECRET.equals(secret)
-                        || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
-                    throw new IllegalStateException(
-                            "JWT_SECRET debe configurarse con al menos 32 bytes y no usar la clave demo fuera de dev/test.");
-                }
+            if (!nonProdProfile && DEFAULT_DEV_SECRET.equals(secret)) {
+                throw new IllegalStateException(
+                        "JWT_SECRET no puede usar ninguna clave de ejemplo fuera de dev/test.");
             }
         }
         this.objectMapper = objectMapper;
-        this.secretBytes = (secret != null ? secret : "").getBytes(StandardCharsets.UTF_8);
+        this.secretBytes = secret.getBytes(StandardCharsets.UTF_8);
         this.accessTokenMinutes = accessTokenMinutes;
         this.refreshTokenHours = refreshTokenHours;
     }
