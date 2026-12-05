@@ -6,9 +6,12 @@ import {
   LogOut,
   Moon,
   Plus,
+  RefreshCw,
   Settings,
   Sun,
   UserCheck,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { useAppShared } from '../context/AppSharedContext';
 import { getLauncherModules } from './moduleRegistry';
@@ -25,6 +28,9 @@ export default function MdiTopBar() {
     hasAnyPermission,
     logout,
     hasOpenCashSession,
+    isOnline,
+    offlineQueueCount,
+    syncOfflineQueue,
   } = useAppShared();
   const { windows, activeWindowId, layoutMode, openModule, toggleSplitView } = useWindowManager();
 
@@ -165,6 +171,31 @@ export default function MdiTopBar() {
             </option>
           ))}
         </select>
+
+        {/* Indicador de conectividad / Cola offline */}
+        {offlineQueueCount > 0 ? (
+          <button
+            type="button"
+            onClick={syncOfflineQueue}
+            title="Sincronizar operaciones guardadas offline"
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:border-amber-700 dark:text-amber-300 text-[11px] font-bold"
+          >
+            {isOnline ? <RefreshCw className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+            <span>Cola ({offlineQueueCount})</span>
+          </button>
+        ) : (
+          <span
+            title={isOnline ? 'Conexión activa con servidor' : 'Sin conexión — modo contingencia activo'}
+            className={`hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-semibold ${
+              isOnline
+                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-700 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300'
+                : 'border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:border-amber-700 dark:text-amber-300'
+            }`}
+          >
+            {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+            <span>{isOnline ? 'Online' : 'Offline'}</span>
+          </span>
+        )}
 
         {/* Acceso directo a Configuración de tema y fondo */}
         <button

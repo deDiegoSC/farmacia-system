@@ -90,12 +90,22 @@ class SaleValidationIntegrationTest {
 
     @Test
     void shouldUseFc01ForFacturaCreditNoteBc01ForBoletaAndConsolidateDailySummaryOnce() {
+        // Asegurar cliente con RUC valido (doc_type='6', 11 digitos) para emitir FACTURA
+        Long rucCustomerId = jdbc.sql("""
+            INSERT INTO customers (doc_type, doc_number, full_name, credit_limit, is_active)
+            VALUES ('6', '20555111222', 'BOTICA RUC TEST S.A.C.', 500.00, TRUE)
+            ON CONFLICT (doc_type, doc_number)
+            DO UPDATE SET is_active = TRUE
+            RETURNING id
+            """).query(Long.class).single();
+
         // Emitir FACTURA (S/ 0.30) usando identity falsificada en body (99L) -> backend debe guardar cashier_id = 1L del JWT
         var facturaReq = new SaleController.CreateSaleReq(
-                1L, 1L, null, null, "FACTURA", 1L,
+                1L, 1L, null, null, "FACTURA", rucCustomerId,
                 99L, 99L, UUID.randomUUID().toString(),
                 List.of(new SaleController.SaleItemReq(1L, 1L, 1, BigDecimal.ZERO, null, null, null, null)),
-                List.of(new SaleController.PaymentReq("CASH", new BigDecimal("0.30"), new BigDecimal("1.00"), new BigDecimal("0.70"), null))
+                List.of(new SaleController.PaymentReq("CASH", new BigDecimal("0.30"), new BigDecimal("1.00"), new BigDecimal("0.70"), null)),
+                null
         );
         Map<String, Object> facturaRes = saleController.processSale(adminUser, null, facturaReq);
         Long facturaId = ((Number) facturaRes.get("id")).longValue();

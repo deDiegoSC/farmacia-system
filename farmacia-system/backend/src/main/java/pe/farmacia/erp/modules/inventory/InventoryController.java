@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/inventory")
+@RequestMapping({"/api/inventory", "/api/v1/inventory"})
 public class InventoryController {
 
     private final InventoryFefoService inventoryService;

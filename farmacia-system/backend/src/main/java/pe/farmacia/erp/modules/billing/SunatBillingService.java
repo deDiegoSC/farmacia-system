@@ -1,5 +1,6 @@
 package pe.farmacia.erp.modules.billing;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -11,9 +12,12 @@ import pe.farmacia.erp.common.BusinessException;
 import pe.farmacia.erp.common.SupervisorAuditService;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,10 +25,13 @@ import java.util.Optional;
 @Service
 public class SunatBillingService {
 
+    private static final ZoneId LIMA_ZONE = ZoneId.of("America/Lima");
+
     private final JdbcClient jdbc;
     private final BillingGateway billingGateway;
     private final UblXmlGenerator xmlGenerator;
     private final SupervisorAuditService auditService;
+    private final ObjectMapper objectMapper;
     private final TransactionTemplate requiresNewTx;
 
     @Value("${sunat.worker.max-retries:5}")
@@ -38,12 +45,14 @@ public class SunatBillingService {
             BillingGateway billingGateway,
             UblXmlGenerator xmlGenerator,
             SupervisorAuditService auditService,
+            ObjectMapper objectMapper,
             PlatformTransactionManager txManager
     ) {
         this.jdbc = jdbc;
         this.billingGateway = billingGateway;
         this.xmlGenerator = xmlGenerator;
         this.auditService = auditService;
+        this.objectMapper = objectMapper;
         this.requiresNewTx = new TransactionTemplate(txManager);
         this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -158,11 +167,99 @@ public class SunatBillingService {
                 .list();
     }
 
+    private record ClaimedSubmission(
+            Map<String, Object> immediateResponse,
+            BillingGateway.SubmissionPayload payload,
+            int currentRetries
+    ) {}
+
     public Map<String, Object> processSubmission(Long submissionId, boolean forceManual) {
-        return requiresNewTx.execute(txStatus -> processSubmissionInternal(submissionId, forceManual, true));
+        return processSubmissionInternal(submissionId, forceManual, true);
     }
 
     private Map<String, Object> processSubmissionInternal(Long submissionId, boolean forceManual, boolean throwOnMissing) {
+        // Fase 1 (TX corta): Reclamar fila con SKIP LOCKED, marcar SENT y liberar el lock DB antes de red
+        ClaimedSubmission claimed = requiresNewTx.execute(txStatus -> claimSubmissionForSending(submissionId, forceManual, throwOnMissing));
+        if (claimed == null) {
+            return Map.of("id", submissionId, "status", "LOCKED_SKIPPED", "skipped", true);
+        }
+        if (claimed.immediateResponse() != null) {
+            return claimed.immediateResponse();
+        }
+
+        // Fase 2 (sin lock DB ni transaccion abierta): llamar al gateway externo/simulado
+        try {
+            BillingGateway.SubmissionResult result = billingGateway.sendSubmission(claimed.payload());
+            int nextRetries = "ACCEPTED".equals(result.status())
+                    ? claimed.currentRetries()
+                    : claimed.currentRetries() + 1;
+            String cdrContent = buildCdrContentJson(result);
+
+            // Fase 3 (TX corta): Persistir evidencia XML/CDR y estado final
+            requiresNewTx.executeWithoutResult(txStatus -> jdbc.sql("""
+                UPDATE sunat_submissions
+                SET xml_content = :xmlContent,
+                    xml_hash = :hash,
+                    ticket = :ticket,
+                    cdr_code = :cdrCode,
+                    cdr_description = :cdrDesc,
+                    cdr_content = :cdrContent,
+                    status = :status,
+                    retry_count = :retries,
+                    last_sent_at = now()
+                WHERE id = :id
+                """)
+                    .param("xmlContent", result.xmlContent())
+                    .param("hash", result.xmlHash())
+                    .param("ticket", result.ticket())
+                    .param("cdrCode", result.cdrCode())
+                    .param("cdrDesc", result.cdrDescription())
+                    .param("cdrContent", cdrContent)
+                    .param("status", result.status())
+                    .param("retries", nextRetries)
+                    .param("id", submissionId)
+                    .update());
+
+            return Map.of(
+                    "id", submissionId,
+                    "status", result.status(),
+                    "ticket", result.ticket(),
+                    "cdrCode", result.cdrCode(),
+                    "cdrDescription", result.cdrDescription(),
+                    "xmlHash", result.xmlHash(),
+                    "retryCount", nextRetries
+            );
+        } catch (Exception ex) {
+            int nextRetries = claimed.currentRetries() + 1;
+            String fallbackStatus = nextRetries >= maxRetries ? "REJECTED" : "PENDING";
+            String errMsg = ex.getMessage() != null ? ex.getMessage() : "Error de comunicación OSE/SUNAT";
+
+            requiresNewTx.executeWithoutResult(txStatus -> jdbc.sql("""
+                UPDATE sunat_submissions
+                SET cdr_code = 'ERR',
+                    cdr_description = :errDesc,
+                    status = :status,
+                    retry_count = :retries,
+                    last_sent_at = now()
+                WHERE id = :id
+                """)
+                    .param("errDesc", errMsg)
+                    .param("status", fallbackStatus)
+                    .param("retries", nextRetries)
+                    .param("id", submissionId)
+                    .update());
+
+            return Map.of(
+                    "id", submissionId,
+                    "status", fallbackStatus,
+                    "cdrCode", "ERR",
+                    "cdrDescription", errMsg,
+                    "retryCount", nextRetries
+            );
+        }
+    }
+
+    private ClaimedSubmission claimSubmissionForSending(Long submissionId, boolean forceManual, boolean throwOnMissing) {
         Optional<Map<String, Object>> rowOpt = jdbc.sql("""
             SELECT id, branch_id, kind, reference_date, xml_filename, xml_hash, ticket,
                    cdr_code, cdr_description, status, retry_count
@@ -180,11 +277,7 @@ public class SunatBillingService {
             if (throwOnMissing) {
                 throw new BusinessException("Envío SUNAT no encontrado o bloqueado en proceso concurrente: #" + submissionId);
             }
-            return Map.of(
-                    "id", submissionId,
-                    "status", "LOCKED_SKIPPED",
-                    "skipped", true
-            );
+            return new ClaimedSubmission(Map.of("id", submissionId, "status", "LOCKED_SKIPPED", "skipped", true), null, 0);
         }
 
         Map<String, Object> sub = rowOpt.get();
@@ -192,7 +285,7 @@ public class SunatBillingService {
         int currentRetries = sub.get("retry_count") != null ? ((Number) sub.get("retry_count")).intValue() : 0;
 
         if ("ACCEPTED".equals(currentStatus)) {
-            return Map.of(
+            return new ClaimedSubmission(Map.of(
                     "id", submissionId,
                     "status", currentStatus,
                     "ticket", sub.get("ticket") != null ? sub.get("ticket") : "",
@@ -200,79 +293,38 @@ public class SunatBillingService {
                     "cdrDescription", sub.get("cdr_description") != null ? sub.get("cdr_description") : "Ya aceptado",
                     "xmlHash", sub.get("xml_hash") != null ? sub.get("xml_hash") : "",
                     "retryCount", currentRetries
-            );
+            ), null, currentRetries);
         }
 
         if (!forceManual && !"PENDING".equals(currentStatus)) {
-            return Map.of(
+            return new ClaimedSubmission(Map.of(
                     "id", submissionId,
                     "status", currentStatus,
                     "retryCount", currentRetries,
                     "skipped", true
-            );
+            ), null, currentRetries);
         }
 
+        jdbc.sql("UPDATE sunat_submissions SET status = 'SENT', last_sent_at = now() WHERE id = :id")
+                .param("id", submissionId)
+                .update();
+
+        BillingGateway.SubmissionPayload payload = buildPayload(sub);
+        return new ClaimedSubmission(null, payload, currentRetries);
+    }
+
+    private String buildCdrContentJson(BillingGateway.SubmissionResult result) {
+        Map<String, Object> cdr = new LinkedHashMap<>();
+        cdr.put("ticket", result.ticket());
+        cdr.put("status", result.status());
+        cdr.put("cdrCode", result.cdrCode());
+        cdr.put("cdrDescription", result.cdrDescription());
+        cdr.put("xmlHash", result.xmlHash());
+        cdr.put("processedAt", OffsetDateTime.now(LIMA_ZONE).toString());
         try {
-            BillingGateway.SubmissionPayload payload = buildPayload(sub);
-            BillingGateway.SubmissionResult result = billingGateway.sendSubmission(payload);
-
-            int nextRetries = currentRetries + 1;
-            jdbc.sql("""
-                UPDATE sunat_submissions
-                SET xml_hash = :hash,
-                    ticket = :ticket,
-                    cdr_code = :cdrCode,
-                    cdr_description = :cdrDesc,
-                    status = :status,
-                    retry_count = :retries,
-                    last_sent_at = now()
-                WHERE id = :id
-                """)
-                    .param("hash", result.xmlHash())
-                    .param("ticket", result.ticket())
-                    .param("cdrCode", result.cdrCode())
-                    .param("cdrDesc", result.cdrDescription())
-                    .param("status", result.status())
-                    .param("retries", nextRetries)
-                    .param("id", submissionId)
-                    .update();
-
-            return Map.of(
-                    "id", submissionId,
-                    "status", result.status(),
-                    "ticket", result.ticket(),
-                    "cdrCode", result.cdrCode(),
-                    "cdrDescription", result.cdrDescription(),
-                    "xmlHash", result.xmlHash(),
-                    "retryCount", nextRetries
-            );
-        } catch (Exception ex) {
-            int nextRetries = currentRetries + 1;
-            String fallbackStatus = nextRetries >= maxRetries ? "REJECTED" : "PENDING";
-            String errMsg = ex.getMessage() != null ? ex.getMessage() : "Error de comunicación OSE/SUNAT";
-
-            jdbc.sql("""
-                UPDATE sunat_submissions
-                SET cdr_code = 'ERR',
-                    cdr_description = :errDesc,
-                    status = :status,
-                    retry_count = :retries,
-                    last_sent_at = now()
-                WHERE id = :id
-                """)
-                    .param("errDesc", errMsg)
-                    .param("status", fallbackStatus)
-                    .param("retries", nextRetries)
-                    .param("id", submissionId)
-                    .update();
-
-            return Map.of(
-                    "id", submissionId,
-                    "status", fallbackStatus,
-                    "cdrCode", "ERR",
-                    "cdrDescription", errMsg,
-                    "retryCount", nextRetries
-            );
+            return objectMapper.writeValueAsString(cdr);
+        } catch (Exception e) {
+            return "{}";
         }
     }
 
@@ -289,7 +341,7 @@ public class SunatBillingService {
         int accepted = 0, observed = 0, rejected = 0;
         List<Map<String, Object>> results = new ArrayList<>();
         for (Long id : ids) {
-            Map<String, Object> r = requiresNewTx.execute(txStatus -> processSubmissionInternal(id, forceManual, false));
+            Map<String, Object> r = processSubmissionInternal(id, forceManual, false);
             if (r == null || Boolean.TRUE.equals(r.get("skipped"))) {
                 continue;
             }
@@ -311,8 +363,14 @@ public class SunatBillingService {
 
     @Transactional
     public Map<String, Object> createDailySummary(LocalDate referenceDate, Long branchId) {
-        LocalDate targetDate = referenceDate != null ? referenceDate : LocalDate.now();
+        LocalDate targetDate = referenceDate != null ? referenceDate : LocalDate.now(LIMA_ZONE);
         Long bId = branchId != null ? branchId : 1L;
+
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtext('sunat_rc_' || :bId || '_' || :refDate::text))")
+                .param("bId", bId)
+                .param("refDate", targetDate)
+                .query(Object.class)
+                .single();
 
         List<Long> boletaIds = jdbc.sql("""
             SELECT s.id
@@ -416,6 +474,9 @@ public class SunatBillingService {
         if ("NOTA_VENTA".equals(docType)) {
             throw new BusinessException("Una Nota de Venta interna no requiere Comunicación de Baja ante SUNAT.");
         }
+        if ("BOLETA".equals(docType)) {
+            throw new BusinessException("Las Boletas de Venta no se anulan por Comunicación de Baja (RA); use Resumen Diario o Nota de Crédito.");
+        }
 
         Integer existingCount = jdbc.sql("""
             SELECT COUNT(*)
@@ -436,18 +497,23 @@ public class SunatBillingService {
         Long branchId = ((Number) sale.get("branch_id")).longValue();
         String branchRuc = String.valueOf(sale.get("branch_ruc"));
         LocalDate refDate = ((java.sql.Date) sale.get("sale_date")).toLocalDate();
-        String xmlFilename = branchRuc + "-RA-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + "-" + saleId + ".xml";
 
         Long subId = jdbc.sql("""
             INSERT INTO sunat_submissions (branch_id, kind, reference_date, xml_filename, status)
-            VALUES (:bId, 'VOID_COMMUNICATION', :refDate, :xml, 'PENDING')
+            VALUES (:bId, 'VOID_COMMUNICATION', :refDate, 'PENDING.xml', 'PENDING')
             RETURNING id
             """)
                 .param("bId", branchId)
                 .param("refDate", refDate)
-                .param("xml", xmlFilename)
                 .query(Long.class)
                 .single();
+
+        String xmlFilename = branchRuc + "-RA-" + refDate.format(DateTimeFormatter.BASIC_ISO_DATE)
+                + "-" + String.format("%03d", subId % 1000) + ".xml";
+        jdbc.sql("UPDATE sunat_submissions SET xml_filename = :xml WHERE id = :id")
+                .param("xml", xmlFilename)
+                .param("id", subId)
+                .update();
 
         jdbc.sql("""
             INSERT INTO sunat_submission_items (submission_id, sale_id, action)
@@ -478,7 +544,8 @@ public class SunatBillingService {
 
     public Map<String, Object> getXmlPreview(Long submissionId) {
         Map<String, Object> sub = jdbc.sql("""
-            SELECT id, branch_id, kind, reference_date, xml_filename, xml_hash, ticket, cdr_code, cdr_description, status
+            SELECT id, branch_id, kind, reference_date, xml_filename, xml_hash, xml_content, cdr_content,
+                   ticket, cdr_code, cdr_description, status
             FROM sunat_submissions
             WHERE id = :id
             """)
@@ -489,8 +556,10 @@ public class SunatBillingService {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException("Envío SUNAT no encontrado: #" + submissionId));
 
-        BillingGateway.SubmissionPayload payload = buildPayload(sub);
-        String xmlContent = xmlGenerator.generateXml(payload);
+        String persistedXml = sub.get("xml_content") != null ? String.valueOf(sub.get("xml_content")) : null;
+        String xmlContent = (persistedXml != null && !persistedXml.isBlank())
+                ? persistedXml
+                : xmlGenerator.generateXml(buildPayload(sub));
         String computedHash = xmlGenerator.computeSha256Base64(xmlContent);
         String storedHash = sub.get("xml_hash") != null ? String.valueOf(sub.get("xml_hash")) : computedHash;
 
@@ -501,6 +570,7 @@ public class SunatBillingService {
         resp.put("status", sub.get("status"));
         resp.put("cdrCode", sub.get("cdr_code"));
         resp.put("cdrDescription", sub.get("cdr_description"));
+        resp.put("cdrContent", sub.get("cdr_content"));
         resp.put("xmlContent", xmlContent);
         return resp;
     }
@@ -512,7 +582,7 @@ public class SunatBillingService {
         String xmlFilename = String.valueOf(sub.get("xml_filename"));
         LocalDate refDate = sub.get("reference_date") instanceof java.sql.Date d
                 ? d.toLocalDate()
-                : LocalDate.now();
+                : LocalDate.now(LIMA_ZONE);
 
         Map<String, Object> branch = jdbc.sql("""
             SELECT TRIM(ruc) AS ruc, name
@@ -552,9 +622,14 @@ public class SunatBillingService {
             List<Map<String, Object>> items = jdbc.sql("""
                 SELECT si.id, si.unit_label, si.quantity_display, si.unit_price_incl_igv,
                        si.taxable_amount, si.igv_amount, si.line_total,
+                       si.tax_type_code, si.tax_rate, tt.sunat_afectacion_code,
+                       u.sunat_code AS unit_sunat_code,
                        p.sku, p.name AS product_name
                 FROM sale_items si
                 JOIN products p ON p.id = si.product_id
+                JOIN product_presentations pp ON pp.id = si.presentation_id
+                JOIN units_of_measure u ON u.id = pp.unit_id
+                JOIN tax_types tt ON tt.code = si.tax_type_code
                 WHERE si.sale_id = :saleId
                 ORDER BY si.id ASC
                 """)

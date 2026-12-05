@@ -2,6 +2,7 @@ package pe.farmacia.erp.modules.reports;
 
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -10,11 +11,15 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/reports")
+@RequestMapping({"/api/reports", "/api/v1/reports"})
 @PreAuthorize("hasAuthority('REPORTS_VIEW')")
 public class ReportController {
 
@@ -179,6 +184,7 @@ public class ReportController {
      * 3. Libro Oficial de Psicotropicos DIGEMID
      */
     @GetMapping("/psychotropics")
+    @PreAuthorize("hasAnyAuthority('USERS_ADMIN','POS_VOID_SALE')")
     public List<Map<String, Object>> getPsychotropicRegister() {
         return jdbc.sql("""
             SELECT pr.id, pr.created_at,
@@ -208,6 +214,7 @@ public class ReportController {
      * 5. Bitacora de Auditoria con JSONB old_value / new_value y Supervisor Autorizador (Skill security-and-audit #4)
      */
     @GetMapping("/audit-log")
+    @PreAuthorize("hasAnyAuthority('USERS_ADMIN','POS_VOID_SALE')")
     public List<Map<String, Object>> getAuditLog() {
         return jdbc.sql("""
             SELECT a.id, a.action, a.entity_table, a.entity_id,
@@ -223,5 +230,116 @@ public class ReportController {
             ORDER BY a.id DESC
             LIMIT 100
             """).query().listOfRows();
+    }
+
+    /**
+     * 6. Reporte de Rentabilidad, Ventas por Vendedor y Comisiones / Impulsacion
+     */
+    @GetMapping("/profitability")
+    public Map<String, Object> getProfitabilityReport(
+            @RequestParam(defaultValue = "1") Long warehouseId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+    ) {
+        ZoneId lima = ZoneId.of("America/Lima");
+        LocalDate endDate = to != null ? to : LocalDate.now(lima);
+        LocalDate startDate = from != null ? from : endDate.withDayOfMonth(1);
+
+        Map<String, Object> summary = jdbc.sql("""
+            SELECT COUNT(DISTINCT s.id) AS sales_count,
+                   COALESCE(SUM(si.line_total), 0.00) AS net_sales,
+                   COALESCE(SUM(si.taxable_amount), 0.00) AS taxable_sales,
+                   COALESCE(SUM(ROUND(si.quantity_base * si.unit_cost_snapshot, 2)), 0.00) AS cost_of_sales,
+                   COALESCE(SUM(si.incentive_earned), 0.00) AS total_incentives
+            FROM sales s
+            JOIN sale_items si ON si.sale_id = s.id
+            WHERE s.warehouse_id = :whId
+              AND s.status = 'CONFIRMED'
+              AND s.doc_type <> 'NOTA_CREDITO'
+              AND (s.created_at AT TIME ZONE 'America/Lima')::date BETWEEN :fromDate AND :toDate
+            """)
+                .param("whId", warehouseId)
+                .param("fromDate", startDate)
+                .param("toDate", endDate)
+                .query()
+                .singleRow();
+
+        BigDecimal netSales = ((BigDecimal) summary.get("net_sales")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal costOfSales = ((BigDecimal) summary.get("cost_of_sales")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal grossProfit = netSales.subtract(costOfSales).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal grossMarginPct = netSales.compareTo(BigDecimal.ZERO) > 0
+                ? grossProfit.multiply(new BigDecimal("100")).divide(netSales, 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
+        Map<String, Object> enrichedSummary = Map.of(
+                "fromDate", startDate.toString(),
+                "toDate", endDate.toString(),
+                "salesCount", ((Number) summary.get("sales_count")).longValue(),
+                "netSales", netSales,
+                "taxableSales", summary.get("taxable_sales"),
+                "costOfSales", costOfSales,
+                "grossProfit", grossProfit,
+                "grossMarginPct", grossMarginPct,
+                "totalIncentives", summary.get("total_incentives")
+        );
+
+        List<Map<String, Object>> byProduct = jdbc.sql("""
+            SELECT p.id AS product_id, p.sku, p.name AS product_name,
+                   SUM(si.quantity_base) AS units_sold_base,
+                   ROUND(SUM(si.line_total), 2) AS net_sales,
+                   ROUND(SUM(si.quantity_base * si.unit_cost_snapshot), 2) AS cost_of_sales,
+                   ROUND(SUM(si.line_total) - SUM(si.quantity_base * si.unit_cost_snapshot), 2) AS gross_profit,
+                   CASE
+                       WHEN SUM(si.line_total) > 0
+                       THEN ROUND(((SUM(si.line_total) - SUM(si.quantity_base * si.unit_cost_snapshot)) * 100.0) / SUM(si.line_total), 2)
+                       ELSE 0.00
+                   END AS gross_margin_pct,
+                   ROUND(SUM(si.incentive_earned), 2) AS incentives_earned
+            FROM sales s
+            JOIN sale_items si ON si.sale_id = s.id
+            JOIN products p ON p.id = si.product_id
+            WHERE s.warehouse_id = :whId
+              AND s.status = 'CONFIRMED'
+              AND s.doc_type <> 'NOTA_CREDITO'
+              AND (s.created_at AT TIME ZONE 'America/Lima')::date BETWEEN :fromDate AND :toDate
+            GROUP BY p.id, p.sku, p.name
+            ORDER BY net_sales DESC
+            LIMIT 50
+            """)
+                .param("whId", warehouseId)
+                .param("fromDate", startDate)
+                .param("toDate", endDate)
+                .query()
+                .listOfRows();
+
+        List<Map<String, Object>> bySeller = jdbc.sql("""
+            SELECT COALESCE(u.id, 0) AS seller_id,
+                   COALESCE(u.username, 'sistema') AS seller_username,
+                   COALESCE(u.full_name, 'Mostrador') AS seller_name,
+                   COUNT(DISTINCT s.id) AS sales_count,
+                   ROUND(SUM(si.line_total), 2) AS total_sold,
+                   ROUND(SUM(si.line_total) - SUM(si.quantity_base * si.unit_cost_snapshot), 2) AS gross_profit,
+                   ROUND(SUM(si.incentive_earned), 2) AS commissions_earned
+            FROM sales s
+            JOIN sale_items si ON si.sale_id = s.id
+            LEFT JOIN users u ON u.id = COALESCE(s.seller_id, s.cashier_id)
+            WHERE s.warehouse_id = :whId
+              AND s.status = 'CONFIRMED'
+              AND s.doc_type <> 'NOTA_CREDITO'
+              AND (s.created_at AT TIME ZONE 'America/Lima')::date BETWEEN :fromDate AND :toDate
+            GROUP BY u.id, u.username, u.full_name
+            ORDER BY total_sold DESC
+            """)
+                .param("whId", warehouseId)
+                .param("fromDate", startDate)
+                .param("toDate", endDate)
+                .query()
+                .listOfRows();
+
+        return Map.of(
+                "summary", enrichedSummary,
+                "byProduct", byProduct,
+                "bySeller", bySeller
+        );
     }
 }

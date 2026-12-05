@@ -132,34 +132,26 @@ public class AuthService {
             throw new BusinessException("Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intente en 15 minutos.");
         }
 
-        String storedHash = String.valueOf(userRow.get("password_hash"));
-        boolean matches = storedHash.startsWith("$argon2")
-                ? passwordEncoder.matches(password, storedHash)
-                : storedHash.equals(password);
+        String storedHash = userRow.get("password_hash") != null ? String.valueOf(userRow.get("password_hash")) : "";
+        boolean matches = storedHash.startsWith("$argon2id$")
+                && passwordEncoder.matches(password, storedHash);
 
         if (!matches) {
-            int currentFails = userRow.get("failed_login_attempts") != null
-                    ? ((Number) userRow.get("failed_login_attempts")).intValue()
-                    : 0;
-            int nextFails = currentFails + 1;
-            requiresNewTx.executeWithoutResult(status -> {
-                if (nextFails >= MAX_FAILED_LOGIN_ATTEMPTS) {
-                    jdbc.sql("""
-                        UPDATE users
-                        SET failed_login_attempts = :fails,
-                            login_locked_until = now() + INTERVAL '15 minutes'
-                        WHERE id = :id
-                        """)
-                            .param("fails", nextFails)
-                            .param("id", userId)
-                            .update();
-                } else {
-                    jdbc.sql("UPDATE users SET failed_login_attempts = :fails WHERE id = :id")
-                            .param("fails", nextFails)
-                            .param("id", userId)
-                            .update();
-                }
-            });
+            Integer nextFailsObj = requiresNewTx.execute(status -> jdbc.sql("""
+                UPDATE users
+                SET failed_login_attempts = failed_login_attempts + 1,
+                    login_locked_until = CASE
+                        WHEN failed_login_attempts + 1 >= :maxAttempts THEN now() + INTERVAL '15 minutes'
+                        ELSE login_locked_until
+                    END
+                WHERE id = :id
+                RETURNING failed_login_attempts
+                """)
+                    .param("maxAttempts", MAX_FAILED_LOGIN_ATTEMPTS)
+                    .param("id", userId)
+                    .query(Integer.class)
+                    .single());
+            int nextFails = nextFailsObj != null ? nextFailsObj : 1;
             if (nextFails >= MAX_FAILED_LOGIN_ATTEMPTS) {
                 throw new BusinessException("Demasiados intentos fallidos. Usuario bloqueado por 15 minutos.");
             }

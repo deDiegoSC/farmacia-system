@@ -5,10 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -24,87 +26,123 @@ public class SupervisorAuditService {
     private final JdbcClient jdbc;
     private final ObjectMapper objectMapper;
     private final PasswordEncoder passwordEncoder;
+    private final TransactionTemplate requiresNewTx;
 
-    public SupervisorAuditService(JdbcClient jdbc, ObjectMapper objectMapper, PasswordEncoder passwordEncoder) {
+    public SupervisorAuditService(
+            JdbcClient jdbc,
+            ObjectMapper objectMapper,
+            PasswordEncoder passwordEncoder,
+            PlatformTransactionManager txManager
+    ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.passwordEncoder = passwordEncoder;
+        this.requiresNewTx = new TransactionTemplate(txManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    public Long verifySupervisorPin(String pinInput) {
+        return verifySupervisorPin(pinInput, null);
     }
 
     /**
      * Valida el PIN de supervisor y devuelve el ID del usuario supervisor que autoriza.
-     * Usa REQUIRES_NEW al registrar intentos fallidos para que el contador no se pierda en el rollback.
+     * Persiste los intentos fallidos en REQUIRES_NEW ANTES de lanzar BusinessException para evitar rollback.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Long verifySupervisorPin(String pinInput) {
+    public Long verifySupervisorPin(String pinInput, String supervisorUsername) {
         if (pinInput == null || pinInput.isBlank()) {
             throw new BusinessException("Esta operacion exige el PIN de autorizacion de un Supervisor o Quimico Farmaceutico.");
         }
         String cleanPin = pinInput.trim();
+        String targetUsername = (supervisorUsername != null && !supervisorUsername.isBlank())
+                ? supervisorUsername.trim().toLowerCase()
+                : null;
 
-        List<Map<String, Object>> supervisors = jdbc.sql("""
-            SELECT u.id, u.username, u.full_name, u.supervisor_pin_hash,
-                   u.pin_failed_attempts, u.pin_locked_until
-            FROM users u
-            WHERE u.is_active = TRUE
-              AND u.supervisor_pin_hash IS NOT NULL
-            ORDER BY u.id ASC
-            """)
-                .query()
-                .listOfRows();
+        List<Map<String, Object>> supervisors = (targetUsername != null)
+                ? jdbc.sql("""
+                    SELECT u.id, u.username, u.full_name, u.supervisor_pin_hash,
+                           u.pin_failed_attempts, u.pin_locked_until
+                    FROM users u
+                    WHERE u.is_active = TRUE
+                      AND u.supervisor_pin_hash IS NOT NULL
+                      AND LOWER(u.username) = :uname
+                    ORDER BY u.id ASC
+                    """)
+                        .param("uname", targetUsername)
+                        .query()
+                        .listOfRows()
+                : jdbc.sql("""
+                    SELECT u.id, u.username, u.full_name, u.supervisor_pin_hash,
+                           u.pin_failed_attempts, u.pin_locked_until
+                    FROM users u
+                    WHERE u.is_active = TRUE
+                      AND u.supervisor_pin_hash IS NOT NULL
+                    ORDER BY u.id ASC
+                    """)
+                        .query()
+                        .listOfRows();
 
         if (supervisors.isEmpty()) {
             throw new BusinessException("No hay supervisores con PIN configurado en el sistema.");
         }
 
-        // Verificar si todos los supervisores estan bloqueados temporalmente
-        boolean anyUnlocked = false;
+        List<Long> unlockedIds = new ArrayList<>();
         for (Map<String, Object> sup : supervisors) {
             Object lockedUntilObj = sup.get("pin_locked_until");
-            if (lockedUntilObj instanceof java.sql.Timestamp ts) {
-                if (ts.toInstant().isAfter(OffsetDateTime.now().toInstant())) {
-                    continue;
-                }
+            if (lockedUntilObj instanceof java.sql.Timestamp ts
+                    && ts.toInstant().isAfter(OffsetDateTime.now().toInstant())) {
+                continue;
             }
-            anyUnlocked = true;
+            Long supId = ((Number) sup.get("id")).longValue();
+            unlockedIds.add(supId);
+
             String storedPin = String.valueOf(sup.get("supervisor_pin_hash"));
-            boolean pinMatches = storedPin.startsWith("$argon2")
-                    ? passwordEncoder.matches(cleanPin, storedPin)
-                    : storedPin.equals(cleanPin);
+            boolean pinMatches = storedPin.startsWith("$argon2id$")
+                    && passwordEncoder.matches(cleanPin, storedPin);
             if (pinMatches) {
-                Long supId = ((Number) sup.get("id")).longValue();
-                jdbc.sql("UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id")
-                        .param("id", supId)
-                        .update();
+                requiresNewTx.executeWithoutResult(status ->
+                        jdbc.sql("UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id")
+                                .param("id", supId)
+                                .update()
+                );
                 return supId;
             }
         }
 
-        if (!anyUnlocked) {
+        if (unlockedIds.isEmpty()) {
             throw new BusinessException("PIN de supervisor bloqueado temporalmente por multiples intentos fallidos. Intente en 15 minutos.");
         }
 
-        // Registrar intento fallido en el supervisor principal
-        Long primarySupId = ((Number) supervisors.get(0).get("id")).longValue();
-        int currentFails = ((Number) supervisors.get(0).get("pin_failed_attempts")).intValue() + 1;
-        if (currentFails >= MAX_PIN_ATTEMPTS) {
-            jdbc.sql("""
-                UPDATE users
-                SET pin_failed_attempts = :fails,
-                    pin_locked_until = now() + INTERVAL '15 minutes'
-                WHERE id = :id
-                """)
-                    .param("fails", currentFails)
-                    .param("id", primarySupId)
-                    .update();
+        final int[] maxRecordedFails = {0};
+        requiresNewTx.executeWithoutResult(status -> {
+            for (Long supId : unlockedIds) {
+                Integer updatedFails = jdbc.sql("""
+                    UPDATE users
+                    SET pin_failed_attempts = pin_failed_attempts + 1,
+                        pin_locked_until = CASE
+                            WHEN pin_failed_attempts + 1 >= :maxAttempts THEN now() + INTERVAL '15 minutes'
+                            ELSE pin_locked_until
+                        END
+                    WHERE id = :id
+                      AND (pin_locked_until IS NULL OR pin_locked_until <= now())
+                    RETURNING pin_failed_attempts
+                    """)
+                        .param("maxAttempts", MAX_PIN_ATTEMPTS)
+                        .param("id", supId)
+                        .query(Integer.class)
+                        .optional()
+                        .orElse(0);
+                if (updatedFails > maxRecordedFails[0]) {
+                    maxRecordedFails[0] = updatedFails;
+                }
+            }
+        });
+
+        int recorded = maxRecordedFails[0];
+        if (recorded >= MAX_PIN_ATTEMPTS) {
             throw new BusinessException("PIN incorrecto. Se alcanzaron " + MAX_PIN_ATTEMPTS + " intentos fallidos: PIN bloqueado por 15 minutos.");
-        } else {
-            jdbc.sql("UPDATE users SET pin_failed_attempts = :fails WHERE id = :id")
-                    .param("fails", currentFails)
-                    .param("id", primarySupId)
-                    .update();
-            throw new BusinessException("PIN de supervisor incorrecto (Intento " + currentFails + " de " + MAX_PIN_ATTEMPTS + ").");
         }
+        throw new BusinessException("PIN de supervisor incorrecto (Intento " + recorded + " de " + MAX_PIN_ATTEMPTS + ").");
     }
 
     public void recordAudit(

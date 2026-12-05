@@ -1,32 +1,45 @@
 package pe.farmacia.erp.modules.auth;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.core.env.Environment;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping({"/api/auth", "/api/v1/auth"})
 public class AuthController {
 
     private final AuthService authService;
+    private final Environment env;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, Environment env) {
         this.authService = authService;
+        this.env = env;
     }
 
-    public record LoginReq(String username, String password) {}
-    public record RefreshReq(String refreshToken) {}
+    public record LoginReq(
+            @NotBlank(message = "El usuario es obligatorio.") String username,
+            @NotBlank(message = "La contraseña es obligatoria.") String password
+    ) {}
+
+    public record RefreshReq(
+            @NotBlank(message = "El refresh token es obligatorio.") String refreshToken
+    ) {}
 
     @PostMapping("/login")
-    public Map<String, Object> login(@RequestBody LoginReq req) {
+    public Map<String, Object> login(@Valid @RequestBody LoginReq req) {
         return authService.login(req.username(), req.password());
     }
 
     @PostMapping("/refresh")
-    public Map<String, Object> refresh(@RequestBody RefreshReq req) {
+    public Map<String, Object> refresh(@Valid @RequestBody RefreshReq req) {
         return authService.refresh(req.refreshToken());
     }
 
@@ -60,8 +73,13 @@ public class AuthController {
     }
 
     @GetMapping("/demo-accounts")
-    public List<Map<String, Object>> demoAccounts() {
-        return authService.listDemoAccounts();
+    public ResponseEntity<List<Map<String, Object>>> demoAccounts() {
+        boolean isDevOrTest = Arrays.stream(env.getActiveProfiles())
+                .anyMatch(p -> "dev".equalsIgnoreCase(p) || "test".equalsIgnoreCase(p));
+        if (!isDevOrTest) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(authService.listDemoAccounts());
     }
 
     @PostMapping("/users/{userId}/status")

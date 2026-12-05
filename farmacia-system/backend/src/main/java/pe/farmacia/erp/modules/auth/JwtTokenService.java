@@ -2,7 +2,9 @@ package pe.farmacia.erp.modules.auth;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -11,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -24,6 +27,7 @@ import java.util.UUID;
 @Service
 public class JwtTokenService {
 
+    private static final String DEFAULT_DEV_SECRET = "SosfarFarmaciaErpJwtSecretKey2026UltraSeguraMinimo64Caracteres123456";
     private static final String HMAC_ALG = "HmacSHA256";
     private static final Base64.Encoder B64_URL_ENC = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder B64_URL_DEC = Base64.getUrlDecoder();
@@ -36,12 +40,35 @@ public class JwtTokenService {
 
     public JwtTokenService(
             ObjectMapper objectMapper,
+            String secret,
+            long accessTokenMinutes,
+            long refreshTokenHours
+    ) {
+        this(objectMapper, secret, accessTokenMinutes, refreshTokenHours, null);
+    }
+
+    @Autowired
+    public JwtTokenService(
+            ObjectMapper objectMapper,
             @Value("${security.jwt.secret:SosfarFarmaciaErpJwtSecretKey2026UltraSeguraMinimo64Caracteres123456}") String secret,
             @Value("${security.jwt.access-token-minutes:30}") long accessTokenMinutes,
-            @Value("${security.jwt.refresh-token-hours:12}") long refreshTokenHours
+            @Value("${security.jwt.refresh-token-hours:12}") long refreshTokenHours,
+            Environment env
     ) {
+        if (env != null) {
+            boolean nonProdProfile = Arrays.stream(env.getActiveProfiles())
+                    .anyMatch(p -> "dev".equalsIgnoreCase(p) || "test".equalsIgnoreCase(p));
+            if (!nonProdProfile) {
+                if (secret == null || secret.isBlank()
+                        || DEFAULT_DEV_SECRET.equals(secret)
+                        || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+                    throw new IllegalStateException(
+                            "JWT_SECRET debe configurarse con al menos 32 bytes y no usar la clave demo fuera de dev/test.");
+                }
+            }
+        }
         this.objectMapper = objectMapper;
-        this.secretBytes = secret.getBytes(StandardCharsets.UTF_8);
+        this.secretBytes = (secret != null ? secret : "").getBytes(StandardCharsets.UTF_8);
         this.accessTokenMinutes = accessTokenMinutes;
         this.refreshTokenHours = refreshTokenHours;
     }
@@ -94,6 +121,12 @@ public class JwtTokenService {
             return Optional.empty();
         }
         try {
+            byte[] headerBytes = B64_URL_DEC.decode(parts[0]);
+            Map<String, Object> header = objectMapper.readValue(headerBytes, new TypeReference<>() {});
+            if (!"HS256".equals(header.get("alg"))) {
+                return Optional.empty();
+            }
+
             String signingInput = parts[0] + "." + parts[1];
             String expectedSig = signHmac(signingInput);
             if (!MessageDigest.isEqual(

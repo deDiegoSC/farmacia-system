@@ -19,11 +19,13 @@ const FALLBACK_ACCOUNTS: DemoAccount[] = [
 
 export default function LoginScreen() {
   const { login } = useAppShared();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState(() => (import.meta.env.DEV ? 'admin' : ''));
+  const [password, setPassword] = useState(() => (import.meta.env.DEV ? 'admin123' : ''));
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>(FALLBACK_ACCOUNTS);
+  const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>(() =>
+    import.meta.env.DEV ? FALLBACK_ACCOUNTS : [],
+  );
 
   useEffect(() => {
     fetch('/api/auth/demo-accounts')
@@ -34,7 +36,7 @@ export default function LoginScreen() {
         }
       })
       .catch(() => {
-        // usar fallback local si backend aún no responde
+        // usar fallback local solo en desarrollo si backend aún no responde
       });
   }, []);
 
@@ -135,7 +137,8 @@ export default function LoginScreen() {
             {submitting ? 'Verificando credenciales...' : 'Iniciar Sesión'}
           </button>
 
-          {/* Selector rápido por rol para pruebas */}
+          {/* Selector rápido por rol solo cuando hay cuentas demo disponibles (dev) */}
+          {(import.meta.env.DEV || demoAccounts.length > 0) && demoAccounts.length > 0 && (
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
             <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-2">
               <KeyRound className="w-3.5 h-3.5 text-brand-700" />
@@ -170,6 +173,7 @@ export default function LoginScreen() {
               ))}
             </div>
           </div>
+          )}
         </form>
       </div>
     </div>

@@ -1,14 +1,16 @@
 package pe.farmacia.erp.modules.billing;
 
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import pe.farmacia.erp.modules.auth.AuthenticatedUser;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/sunat")
+@RequestMapping({"/api/sunat", "/api/v1/sunat"})
 @PreAuthorize("hasAuthority('SUNAT_MANAGE')")
 public class SunatBillingController {
 
@@ -57,10 +59,13 @@ public class SunatBillingController {
     }
 
     @PostMapping("/void-communication")
-    public Map<String, Object> createVoidCommunication(@RequestBody Map<String, Object> body) {
+    public Map<String, Object> createVoidCommunication(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @RequestBody Map<String, Object> body
+    ) {
         Long saleId = body.get("saleId") instanceof Number n ? n.longValue() : null;
         String reason = body.get("reason") != null ? String.valueOf(body.get("reason")) : null;
-        Long userId = body.get("userId") instanceof Number n ? n.longValue() : null;
+        Long userId = (authUser != null && authUser.id() != null) ? authUser.id() : null;
         String supervisorPin = body.get("supervisorPin") != null ? String.valueOf(body.get("supervisorPin")) : null;
         return billingService.createVoidCommunication(saleId, reason, userId, supervisorPin);
     }

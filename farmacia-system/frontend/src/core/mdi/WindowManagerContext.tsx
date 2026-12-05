@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useReducer } from 'react';
+import { useAppShared } from '../context/AppSharedContext';
 import { getLauncherModules, getModule } from './moduleRegistry';
 import { MdiLayoutMode, MdiSplitState, MdiWindowInstance, OpenModuleOptions } from './types';
 
@@ -21,7 +22,7 @@ type Action =
   | { type: 'CANCEL_CLOSE' }
   | { type: 'SET_DIRTY'; windowId: string; isDirty: boolean; dirtyMessage?: string }
   | { type: 'SET_META'; windowId: string; title?: string; subtitle?: string }
-  | { type: 'TOGGLE_SPLIT_VIEW' }
+  | { type: 'TOGGLE_SPLIT_VIEW'; allowedModuleIds?: string[] }
   | { type: 'ASSIGN_SPLIT_PANE'; windowId: string; pane: 'left' | 'right' }
   | { type: 'SWAP_SPLIT_PANES' }
   | { type: 'SET_SPLIT_RATIO'; ratio: number };
@@ -413,7 +414,8 @@ function reducer(state: WindowManagerState, action: Action): WindowManagerState 
           : visible[0]?.id ?? null;
 
       if (!leftId) {
-        const firstWin = createWindowInstance('pos', nextCounter, nextWindows);
+        const firstAllowedId = action.allowedModuleIds?.[0] || 'settings';
+        const firstWin = createWindowInstance(firstAllowedId, nextCounter, nextWindows);
         nextWindows = [...nextWindows, firstWin];
         nextCounter += 1;
         leftId = firstWin.id;
@@ -422,20 +424,28 @@ function reducer(state: WindowManagerState, action: Action): WindowManagerState 
       let rightId = visible.find((w) => w.id !== leftId)?.id ?? null;
       if (!rightId) {
         const leftWin = nextWindows.find((w) => w.id === leftId);
-        const companionModule = leftWin?.moduleId === 'reports' ? 'catalog' : 'reports';
-        const existingCompanion = nextWindows.find(
-          (w) => w.id !== leftId && w.moduleId === companionModule,
-        );
-        if (existingCompanion) {
-          nextWindows = nextWindows.map((w) =>
-            w.id === existingCompanion.id ? { ...w, isMinimized: false } : w,
+        const preferred = leftWin?.moduleId === 'reports' ? 'catalog' : 'reports';
+        const allowed = action.allowedModuleIds ?? [];
+        const companionModule =
+          allowed.includes(preferred)
+            ? preferred
+            : allowed.find((id) => id !== leftWin?.moduleId) ?? null;
+
+        if (companionModule) {
+          const existingCompanion = nextWindows.find(
+            (w) => w.id !== leftId && w.moduleId === companionModule,
           );
-          rightId = existingCompanion.id;
-        } else {
-          const secondWin = createWindowInstance(companionModule, nextCounter, nextWindows);
-          nextWindows = [...nextWindows, secondWin];
-          nextCounter += 1;
-          rightId = secondWin.id;
+          if (existingCompanion) {
+            nextWindows = nextWindows.map((w) =>
+              w.id === existingCompanion.id ? { ...w, isMinimized: false } : w,
+            );
+            rightId = existingCompanion.id;
+          } else {
+            const secondWin = createWindowInstance(companionModule, nextCounter, nextWindows);
+            nextWindows = [...nextWindows, secondWin];
+            nextCounter += 1;
+            rightId = secondWin.id;
+          }
         }
       }
 
@@ -516,12 +526,44 @@ interface WindowManagerContextValue {
 
 const WindowManagerContext = createContext<WindowManagerContextValue | null>(null);
 
-export function WindowManagerProvider({ children }: { children: React.ReactNode }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+function buildInitialState(hasAnyPermission: (perms?: string[]) => boolean): WindowManagerState {
+  const allowedLaunchers = getLauncherModules().filter((m) =>
+    hasAnyPermission(m.requiredAnyPermissions),
+  );
+  const firstMod = allowedLaunchers[0] || getModule('settings');
+  if (!firstMod) {
+    return {
+      ...initialState,
+      windows: [],
+      activeWindowId: null,
+      nextCounter: 1,
+    };
+  }
+  const firstWin = createWindowInstance(firstMod.id, 1, []);
+  return {
+    ...initialState,
+    windows: [firstWin],
+    activeWindowId: firstWin.id,
+    nextCounter: 2,
+  };
+}
 
-  const openModule = useCallback((moduleId: string, options?: OpenModuleOptions) => {
-    dispatch({ type: 'OPEN_MODULE', moduleId, options });
-  }, []);
+export function WindowManagerProvider({ children }: { children: React.ReactNode }) {
+  const { hasAnyPermission, notify } = useAppShared();
+  const [state, dispatch] = useReducer(reducer, hasAnyPermission, buildInitialState);
+
+  const openModule = useCallback(
+    (moduleId: string, options?: OpenModuleOptions) => {
+      const mod = getModule(moduleId);
+      if (!mod) return;
+      if (!hasAnyPermission(mod.requiredAnyPermissions)) {
+        notify('err', `No tiene permiso para acceder al módulo ${mod.title}.`);
+        return;
+      }
+      dispatch({ type: 'OPEN_MODULE', moduleId, options });
+    },
+    [hasAnyPermission, notify],
+  );
 
   const focusWindow = useCallback((windowId: string) => {
     dispatch({ type: 'FOCUS_WINDOW', windowId });
@@ -559,8 +601,11 @@ export function WindowManagerProvider({ children }: { children: React.ReactNode 
   );
 
   const toggleSplitView = useCallback(() => {
-    dispatch({ type: 'TOGGLE_SPLIT_VIEW' });
-  }, []);
+    const allowedModuleIds = getLauncherModules()
+      .filter((m) => hasAnyPermission(m.requiredAnyPermissions))
+      .map((m) => m.id);
+    dispatch({ type: 'TOGGLE_SPLIT_VIEW', allowedModuleIds });
+  }, [hasAnyPermission]);
 
   const assignToSplitPane = useCallback((windowId: string, pane: 'left' | 'right') => {
     dispatch({ type: 'ASSIGN_SPLIT_PANE', windowId, pane });
@@ -586,10 +631,10 @@ export function WindowManagerProvider({ children }: { children: React.ReactNode 
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasAnyDirty]);
 
-  // Atajos globales del administrador MDI (Alt+1..6 módulos, Alt+S Split, Alt+W Cerrar, Alt+M Minimizar)
+  // Atajos globales del administrador MDI (Alt+1..9 módulos permitidos, Alt+S Split, Alt+W Cerrar, Alt+M Minimizar)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!e.altKey) return;
+      if (!e.altKey || e.ctrlKey) return;
       const lower = e.key.toLowerCase();
 
       if (lower === 's') {
@@ -610,7 +655,9 @@ export function WindowManagerProvider({ children }: { children: React.ReactNode 
 
       const num = Number(e.key);
       if (num >= 1 && num <= 9) {
-        const launchers = getLauncherModules();
+        const launchers = getLauncherModules().filter((m) =>
+          hasAnyPermission(m.requiredAnyPermissions),
+        );
         const mod = launchers[num - 1];
         if (mod) {
           e.preventDefault();
@@ -620,7 +667,7 @@ export function WindowManagerProvider({ children }: { children: React.ReactNode 
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [state.activeWindowId, toggleSplitView, requestCloseWindow, minimizeWindow, openModule]);
+  }, [state.activeWindowId, toggleSplitView, requestCloseWindow, minimizeWindow, openModule, hasAnyPermission]);
 
   const pendingCloseWindow =
     state.pendingCloseWindowId !== null

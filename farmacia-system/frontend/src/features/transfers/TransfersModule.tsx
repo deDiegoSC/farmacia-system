@@ -7,7 +7,7 @@ import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
 import { Product } from '../../types/pharmacy';
 
 export default function TransfersModule({ windowId }: MdiModuleProps) {
-  const { warehouseId, masters, dataVersion, broadcastDataChange, notify } = useAppShared();
+  const { warehouseId, currentUser, masters, dataVersion, broadcastDataChange, notify } = useAppShared();
   const { setDirty, setMeta } = useMdiWindow(windowId);
 
   const [sourceWhId, setSourceWhId] = useState<number>(warehouseId);
@@ -91,7 +91,7 @@ export default function TransfersModule({ windowId }: MdiModuleProps) {
         targetWarehouseId: targetWhId,
         remissionGuideNumber: remissionGuide.trim() || null,
         autoReceive,
-        userId: 1,
+        userId: currentUser?.id ?? 1,
         items: [{ productId: selectedProdId, lotId: selectedLotId, quantityBase: qtyBase }],
       }),
     });
@@ -113,7 +113,7 @@ export default function TransfersModule({ windowId }: MdiModuleProps) {
     const res = await fetch(`/api/inventory/transfers/${transferId}/receive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: 1 }),
+      body: JSON.stringify({ userId: currentUser?.id ?? 1 }),
     });
     const data = await res.json();
     if (res.ok) {
@@ -130,7 +130,7 @@ export default function TransfersModule({ windowId }: MdiModuleProps) {
     const res = await fetch(`/api/inventory/transfers/${cancelTransferId}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId: 1, supervisorPin: cancelPin.trim() }),
+      body: JSON.stringify({ userId: currentUser?.id ?? 1, supervisorPin: cancelPin.trim() }),
     });
     const data = await res.json();
     if (res.ok) {

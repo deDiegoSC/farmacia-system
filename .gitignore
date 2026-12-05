@@ -16,6 +16,17 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+*.pfx
+*.p12
+*.jks
+*.pem
+*.key
+**/secrets/
+
+# Backups & database dumps
+backups/
+*.dump
+*.sha256
 
 # IDE files
 .idea/

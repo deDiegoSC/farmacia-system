@@ -5,10 +5,16 @@ import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
 
-type ReportSubMode = 'SEMAPHORE' | 'KARDEX_LOTS' | 'PSYCHOTROPICS' | 'BLIND_COUNT' | 'INVARIANTS';
+type ReportSubMode =
+  | 'SEMAPHORE'
+  | 'KARDEX_LOTS'
+  | 'PSYCHOTROPICS'
+  | 'BLIND_COUNT'
+  | 'INVARIANTS'
+  | 'PROFITABILITY';
 
 export default function ReportsModule({ windowId, params }: MdiModuleProps) {
-  const { warehouseId, masters, dataVersion, broadcastDataChange, notify } = useAppShared();
+  const { warehouseId, currentUser, masters, dataVersion, broadcastDataChange, notify } = useAppShared();
   const { setDirty, setMeta } = useMdiWindow(windowId);
 
   const [repMode, setRepMode] = useState<ReportSubMode>(
@@ -32,12 +38,17 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
   const [applyCountPin, setApplyCountPin] = useState<string>('');
   const [invariantsData, setInvariantsData] = useState<any>({ allHealthy: true, invariants: [] });
   const [auditLogRows, setAuditLogRows] = useState<any[]>([]);
+  const [profitFromDate, setProfitFromDate] = useState<string>(
+    () => `${new Date().toISOString().slice(0, 8)}01`,
+  );
+  const [profitToDate, setProfitToDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [profitData, setProfitData] = useState<any>({ summary: {}, byProduct: [], bySeller: [] });
 
   const loadReports = useCallback(async () => {
     const labParam = repLabId ? `&laboratoryId=${repLabId}` : '';
     const prodParam = filterProductId ? `&productId=${filterProductId}` : '';
     try {
-      const [semRes, karRes, psyRes, invRes, audRes, cntRes] = await Promise.all([
+      const [semRes, karRes, psyRes, invRes, audRes, cntRes, profRes] = await Promise.all([
         fetch(
           `/api/reports/expiration-semaphore?warehouseId=${warehouseId}&includeZeroStock=${repIncludeZero}${labParam}`,
         ),
@@ -48,6 +59,9 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
         fetch('/api/reports/invariants-check'),
         fetch('/api/reports/audit-log'),
         fetch(`/api/inventory/counts?warehouseId=${warehouseId}`),
+        fetch(
+          `/api/reports/profitability?warehouseId=${warehouseId}&from=${profitFromDate}&to=${profitToDate}`,
+        ),
       ]);
       if (semRes.ok) setSemaphoreRows(await semRes.json());
       if (karRes.ok) setKardexRows(await karRes.json());
@@ -55,10 +69,11 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
       if (invRes.ok) setInvariantsData(await invRes.json());
       if (audRes.ok) setAuditLogRows(await audRes.json());
       if (cntRes.ok) setCountHistory(await cntRes.json());
+      if (profRes.ok) setProfitData(await profRes.json());
     } catch {
       // ignore
     }
-  }, [warehouseId, repLabId, repIncludeZero, repOrderMode, filterProductId]);
+  }, [warehouseId, repLabId, repIncludeZero, repOrderMode, filterProductId, profitFromDate, profitToDate]);
 
   const countedEntries = semaphoreRows
     .map((r) => {
@@ -87,7 +102,7 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
         laboratoryId: repLabId ? Number(repLabId) : null,
         blindCount: blindHideSystem,
         reason: applyCountReason,
-        userId: 1,
+        userId: currentUser?.id ?? 1,
         supervisorPin: applyCountPin.trim(),
         items: countedEntries,
       }),
@@ -123,6 +138,7 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
       PSYCHOTROPICS: 'Psicotrópicos DIGEMID',
       BLIND_COUNT: 'Conteo Ciego',
       INVARIANTS: 'Auditoría e Invariantes',
+      PROFITABILITY: 'Rentabilidad y Comisiones',
     };
     setMeta({ subtitle: modeLabels[repMode] });
   }, [physicalCounts, repMode, repOrderMode, setDirty, setMeta]);
@@ -209,6 +225,20 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
             }`}
           >
             5. Auditoría & 4 Invariantes
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRepMode('PROFITABILITY');
+              loadReports();
+            }}
+            className={`px-3 py-1.5 rounded-lg font-bold ${
+              repMode === 'PROFITABILITY'
+                ? 'bg-brand-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            6. Rentabilidad & Comisiones
           </button>
         </div>
 
@@ -748,6 +778,169 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                 </tbody>
               </table>
             )}
+          </div>
+        </div>
+      )}
+
+      {repMode === 'PROFITABILITY' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Rentabilidad Real (Ventas Netas vs COSP) y Comisiones por Vendedor
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Calculado sobre ventas emitidas excluyendo comprobantes anulados (`VOIDED`).
+              </p>
+            </div>
+            <div className="flex items-end gap-2 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-500 mb-0.5">Desde</label>
+                <input
+                  type="date"
+                  value={profitFromDate}
+                  onChange={(e) => setProfitFromDate(e.target.value)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-500 mb-0.5">Hasta</label>
+                <input
+                  type="date"
+                  value={profitToDate}
+                  onChange={(e) => setProfitToDate(e.target.value)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 px-2.5 py-1.5"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={loadReports}
+                className="rounded-lg bg-brand-600 text-white px-3 py-1.5 font-bold hover:bg-brand-700"
+              >
+                Actualizar
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+              <div className="text-[11px] font-bold text-slate-500">Ventas Netas ({profitData.summary?.salesCount ?? 0})</div>
+              <div className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                {formatPEN(profitData.summary?.netSales ?? 0)}
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+              <div className="text-[11px] font-bold text-slate-500">Costo COSP</div>
+              <div className="text-lg font-extrabold text-slate-700 dark:text-slate-300 tabular-nums mt-0.5">
+                {formatPEN(profitData.summary?.costOfSales ?? 0)}
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+              <div className="text-[11px] font-bold text-slate-500">Utilidad Bruta</div>
+              <div className="text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
+                {formatPEN(profitData.summary?.grossProfit ?? 0)}
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+              <div className="text-[11px] font-bold text-slate-500">Margen Bruto (%)</div>
+              <div className="text-lg font-extrabold text-brand-700 dark:text-brand-400 tabular-nums mt-0.5">
+                {Number(profitData.summary?.grossMarginPct ?? 0).toFixed(2)}%
+              </div>
+            </div>
+            <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-3">
+              <div className="text-[11px] font-bold text-slate-500">Incentivos Vendedores</div>
+              <div className="text-lg font-extrabold text-amber-700 dark:text-amber-400 tabular-nums mt-0.5">
+                {formatPEN(profitData.summary?.totalIncentives ?? 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+            <div className="xl:col-span-7 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm overflow-x-auto">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                Rentabilidad por Producto (Top 50)
+              </h4>
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500">
+                  <tr>
+                    <th className="py-1.5 px-2 text-left">Producto</th>
+                    <th className="py-1.5 px-2 text-right">Unid. Base</th>
+                    <th className="py-1.5 px-2 text-right">Venta</th>
+                    <th className="py-1.5 px-2 text-right">COSP</th>
+                    <th className="py-1.5 px-2 text-right">Utilidad</th>
+                    <th className="py-1.5 px-2 text-right">Margen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                  {(profitData.byProduct || []).map((p: any) => (
+                    <tr key={p.product_id}>
+                      <td className="py-1.5 px-2">
+                        <div className="font-bold">{p.product_name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono">{p.sku}</div>
+                      </td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{p.units_sold_base}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatPEN(p.net_sales)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums text-slate-500">{formatPEN(p.cost_of_sales)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                        {formatPEN(p.gross_profit)}
+                      </td>
+                      <td className="py-1.5 px-2 text-right tabular-nums font-bold">
+                        {Number(p.gross_margin_pct ?? 0).toFixed(1)}%
+                      </td>
+                    </tr>
+                  ))}
+                  {(!profitData.byProduct || profitData.byProduct.length === 0) && (
+                    <tr>
+                      <td colSpan={6} className="py-4 text-center text-slate-500">
+                        Sin ventas registradas en el rango seleccionado.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="xl:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm overflow-x-auto">
+              <h4 className="text-xs font-bold text-slate-900 dark:text-white mb-2">
+                Desempeño &amp; Comisiones por Vendedor
+              </h4>
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500">
+                  <tr>
+                    <th className="py-1.5 px-2 text-left">Vendedor</th>
+                    <th className="py-1.5 px-2 text-right">Ventas</th>
+                    <th className="py-1.5 px-2 text-right">Total</th>
+                    <th className="py-1.5 px-2 text-right">Utilidad</th>
+                    <th className="py-1.5 px-2 text-right">Comisión</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                  {(profitData.bySeller || []).map((s: any) => (
+                    <tr key={s.seller_id}>
+                      <td className="py-1.5 px-2">
+                        <div className="font-bold">{s.seller_name}</div>
+                        <div className="text-[10px] text-slate-500">@{s.seller_username}</div>
+                      </td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{s.sales_count}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums">{formatPEN(s.total_sold)}</td>
+                      <td className="py-1.5 px-2 text-right tabular-nums text-emerald-700 dark:text-emerald-400 font-bold">
+                        {formatPEN(s.gross_profit)}
+                      </td>
+                      <td className="py-1.5 px-2 text-right tabular-nums font-extrabold text-amber-700 dark:text-amber-400">
+                        {formatPEN(s.commissions_earned)}
+                      </td>
+                    </tr>
+                  ))}
+                  {(!profitData.bySeller || profitData.bySeller.length === 0) && (
+                    <tr>
+                      <td colSpan={5} className="py-4 text-center text-slate-500">
+                        Sin ventas registradas por vendedor en este período.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

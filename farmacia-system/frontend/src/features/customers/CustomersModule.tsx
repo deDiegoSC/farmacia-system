@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Lock, Plus, Unlock } from 'lucide-react';
-import { formatPEN, Modal } from '../../components/ui/DesignSystem';
+import { Banknote, Lock, Plus, Unlock } from 'lucide-react';
+import { formatDatePE, formatPEN, Modal } from '../../components/ui/DesignSystem';
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import { parseJsonSafe } from '../../core/utils/uuid';
 
 export default function CustomersModule({ windowId }: MdiModuleProps) {
   const {
     customers,
     activeOperator,
     currentUser,
+    hasPermission,
     logout,
     dataVersion,
     broadcastDataChange,
@@ -42,11 +44,22 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
   const [closeModalOpen, setCloseModalOpen] = useState<boolean>(false);
   const [closePin, setClosePin] = useState<string>('');
 
+  // Cuentas por Cobrar (CxC)
+  const [receivables, setReceivables] = useState<any[]>([]);
+  const [receivableFilter, setReceivableFilter] = useState<string>('OPEN');
+  const [collectTarget, setCollectTarget] = useState<any | null>(null);
+  const [collectAmount, setCollectAmount] = useState<string>('');
+  const [collectMethod, setCollectMethod] = useState<string>('CASH');
+  const [collecting, setCollecting] = useState<boolean>(false);
+
+  const canAdminUsers = hasPermission('USERS_ADMIN');
+  const canCollectReceivables = hasPermission('POS_SELL') || hasPermission('CASH_SESSION_MANAGE');
+
   const loadSessionAndUsers = useCallback(async () => {
     try {
-      const [csRes, uRes] = await Promise.all([
+      const [csRes, recRes] = await Promise.all([
         fetch('/api/cash-sessions/active'),
-        fetch('/api/users'),
+        fetch(`/api/receivables${receivableFilter ? `?status=${receivableFilter}` : ''}`),
       ]);
       if (csRes.ok) {
         const data = await csRes.json();
@@ -55,11 +68,50 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
           setOpenRegisterId((prev) => prev || data.cashRegisters[0].id);
         }
       }
-      if (uRes.ok) setUsersList(await uRes.json());
+      if (recRes.ok) {
+        setReceivables(await recRes.json());
+      }
+      if (canAdminUsers) {
+        const uRes = await fetch('/api/users');
+        if (uRes.ok) setUsersList(await uRes.json());
+      } else {
+        setUsersList([]);
+      }
     } catch {
       // ignore
     }
-  }, []);
+  }, [canAdminUsers, receivableFilter]);
+
+  const handleConfirmCollect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!collectTarget) return;
+    const numeric = Number(collectAmount);
+    if (!Number.isFinite(numeric) || numeric <= 0) {
+      notify('err', 'Ingrese un monto de abono válido mayor a 0');
+      return;
+    }
+    setCollecting(true);
+    try {
+      const res = await fetch(`/api/receivables/${collectTarget.id}/payments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: numeric, paymentMethod: collectMethod }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        notify('err', data.message || 'No se pudo registrar el cobro CxC');
+        return;
+      }
+      notify('ok', `Abono aplicado (${collectMethod}). Saldo restante: ${formatPEN(data.newBalance ?? 0)}`);
+      setCollectTarget(null);
+      broadcastDataChange();
+      loadSessionAndUsers();
+    } catch {
+      notify('err', 'Error de conexión al registrar cobro CxC');
+    } finally {
+      setCollecting(false);
+    }
+  };
 
   useEffect(() => {
     loadSessionAndUsers();
@@ -262,6 +314,73 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
               </tbody>
             </table>
           </div>
+
+          <div className="mt-4 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 shadow-sm space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Cuentas por Cobrar (CxC — Ventas al Crédito)
+              </h3>
+              <select
+                value={receivableFilter}
+                onChange={(e) => setReceivableFilter(e.target.value)}
+                className="rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 px-2 py-1 text-xs font-semibold"
+              >
+                <option value="OPEN">Pendientes (OPEN)</option>
+                <option value="PAID">Cobradas (PAID)</option>
+                <option value="">Todas</option>
+              </select>
+            </div>
+            <div className="max-h-64 overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500">
+                  <tr>
+                    <th className="py-1.5 px-2 text-left">Cliente / Doc</th>
+                    <th className="py-1.5 px-2 text-left">Comprobante</th>
+                    <th className="py-1.5 px-2 text-right">Saldo</th>
+                    <th className="py-1.5 px-2 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                  {receivables.map((rec) => (
+                    <tr key={rec.id}>
+                      <td className="py-1.5 px-2">
+                        <div className="font-bold text-slate-900 dark:text-white">{rec.customer_name}</div>
+                        <div className="text-[10px] text-slate-500">Vence: {formatDatePE(rec.due_date)}</div>
+                      </td>
+                      <td className="py-1.5 px-2 font-mono">{rec.document_number}</td>
+                      <td className="py-1.5 px-2 text-right font-extrabold text-amber-700 dark:text-amber-400 tabular-nums">
+                        {formatPEN(rec.balance)}
+                      </td>
+                      <td className="py-1.5 px-2 text-right">
+                        {canCollectReceivables && rec.status === 'OPEN' && Number(rec.balance) > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCollectTarget(rec);
+                              setCollectAmount(String(rec.balance));
+                              setCollectMethod('CASH');
+                            }}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 text-white px-2 py-1 text-[11px] font-bold hover:bg-emerald-700"
+                          >
+                            <Banknote className="w-3 h-3" /> Cobrar Abono
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-bold text-slate-500">{rec.status}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {receivables.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-4 text-center text-slate-500">
+                        Sin cuentas por cobrar para el filtro seleccionado.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         {/* Columna Derecha: Apertura / Cierre / Arqueo de Caja + Operadores */}
@@ -287,8 +406,8 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
                 <h4 className="font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                   Cobros del Turno Actual por Medio de Pago
                 </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(['CASH', 'YAPE', 'PLIN', 'CARD_POS'] as const).map((method) => {
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(['CASH', 'YAPE', 'PLIN', 'CARD_POS', 'TRANSFER'] as const).map((method) => {
                     const found = cashSessionInfo.todayPayments?.find(
                       (p: any) => p.payment_method === method,
                     );
@@ -310,9 +429,16 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
 
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300">
-                    Efectivo Esperado en Gaveta (Sencillo + Ventas Efectivo):
-                  </span>
+                  <div>
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      Efectivo Esperado en Gaveta (Sencillo + Ventas + Cobros CxC):
+                    </span>
+                    {Number(cashSessionInfo.receivableCashCollected ?? 0) > 0 && (
+                      <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                        Incluye cobros CxC en efectivo: {formatPEN(cashSessionInfo.receivableCashCollected)}
+                      </div>
+                    )}
+                  </div>
                   <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
                     {formatPEN(expectedCashInDrawer)}
                   </span>
@@ -601,6 +727,63 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
               className="px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold"
             >
               Confirmar Cierre de Turno
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!collectTarget}
+        onClose={() => setCollectTarget(null)}
+        title={`Cobrar Abono CxC — ${collectTarget?.document_number || ''}`}
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleConfirmCollect} className="space-y-3 text-xs">
+          <p className="text-slate-500">
+            Cliente: <strong className="text-slate-900 dark:text-white">{collectTarget?.customer_name}</strong> · Saldo:{' '}
+            <strong>{formatPEN(collectTarget?.balance || 0)}</strong>
+          </p>
+          <div>
+            <label className="block font-semibold mb-1">Monto a Cobrar (S/)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              max={collectTarget?.balance}
+              required
+              value={collectAmount}
+              onChange={(e) => setCollectAmount(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 font-bold"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold mb-1">Medio de Cobro</label>
+            <select
+              value={collectMethod}
+              onChange={(e) => setCollectMethod(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2"
+            >
+              <option value="CASH">Efectivo (ingresa a Gaveta)</option>
+              <option value="YAPE">Yape</option>
+              <option value="PLIN">Plin</option>
+              <option value="CARD_POS">Tarjeta</option>
+              <option value="TRANSFER">Transferencia</option>
+            </select>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCollectTarget(null)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 font-semibold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={collecting}
+              className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold disabled:opacity-50"
+            >
+              {collecting ? 'Registrando...' : 'Confirmar Cobro'}
             </button>
           </div>
         </form>

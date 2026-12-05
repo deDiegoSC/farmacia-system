@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Base64;
 import java.util.List;
@@ -20,6 +21,7 @@ import java.util.Map;
 @Component
 public class UblXmlGenerator {
 
+    private static final ZoneId LIMA_ZONE = ZoneId.of("America/Lima");
     private static final DateTimeFormatter ISO_DATE = DateTimeFormatter.ISO_LOCAL_DATE;
     private static final DateTimeFormatter COMPACT_DATE = DateTimeFormatter.BASIC_ISO_DATE;
 
@@ -73,7 +75,11 @@ public class UblXmlGenerator {
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<Invoice xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2\"\n");
         sb.append("         xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\"\n");
-        sb.append("         xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\">\n");
+        sb.append("         xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\"\n");
+        sb.append("         xmlns:ext=\"urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2\">\n");
+        sb.append("  <ext:UBLExtensions>\n");
+        sb.append("    <ext:UBLExtension><ext:ExtensionContent/></ext:UBLExtension>\n");
+        sb.append("  </ext:UBLExtensions>\n");
         sb.append("  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>\n");
         sb.append("  <cbc:CustomizationID>2.0</cbc:CustomizationID>\n");
         sb.append("  <cbc:ID>").append(esc(fullDoc)).append("</cbc:ID>\n");
@@ -116,7 +122,11 @@ public class UblXmlGenerator {
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<CreditNote xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2\"\n");
         sb.append("            xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\"\n");
-        sb.append("            xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\">\n");
+        sb.append("            xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\"\n");
+        sb.append("            xmlns:ext=\"urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2\">\n");
+        sb.append("  <ext:UBLExtensions>\n");
+        sb.append("    <ext:UBLExtension><ext:ExtensionContent/></ext:UBLExtension>\n");
+        sb.append("  </ext:UBLExtensions>\n");
         sb.append("  <cbc:UBLVersionID>2.1</cbc:UBLVersionID>\n");
         sb.append("  <cbc:CustomizationID>2.0</cbc:CustomizationID>\n");
         sb.append("  <cbc:ID>").append(esc(fullDoc)).append("</cbc:ID>\n");
@@ -149,7 +159,7 @@ public class UblXmlGenerator {
     }
 
     private String buildDailySummaryXml(BillingGateway.SubmissionPayload payload) {
-        LocalDate refDate = payload.referenceDate() != null ? payload.referenceDate() : LocalDate.now();
+        LocalDate refDate = payload.referenceDate() != null ? payload.referenceDate() : LocalDate.now(LIMA_ZONE);
         String summaryId = "RC-" + refDate.format(COMPACT_DATE) + "-" + String.format("%03d", payload.submissionId() % 1000);
 
         StringBuilder sb = new StringBuilder();
@@ -157,12 +167,16 @@ public class UblXmlGenerator {
         sb.append("<SummaryDocuments xmlns=\"urn:sunat:names:specification:ubl:peru:schema:xsd:SummaryDocuments-1\"\n");
         sb.append("                  xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\"\n");
         sb.append("                  xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\"\n");
+        sb.append("                  xmlns:ext=\"urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2\"\n");
         sb.append("                  xmlns:sac=\"urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1\">\n");
+        sb.append("  <ext:UBLExtensions>\n");
+        sb.append("    <ext:UBLExtension><ext:ExtensionContent/></ext:UBLExtension>\n");
+        sb.append("  </ext:UBLExtensions>\n");
         sb.append("  <cbc:UBLVersionID>2.0</cbc:UBLVersionID>\n");
         sb.append("  <cbc:CustomizationID>1.1</cbc:CustomizationID>\n");
         sb.append("  <cbc:ID>").append(summaryId).append("</cbc:ID>\n");
         sb.append("  <cbc:ReferenceDate>").append(refDate.format(ISO_DATE)).append("</cbc:ReferenceDate>\n");
-        sb.append("  <cbc:IssueDate>").append(LocalDate.now().format(ISO_DATE)).append("</cbc:IssueDate>\n");
+        sb.append("  <cbc:IssueDate>").append(LocalDate.now(LIMA_ZONE).format(ISO_DATE)).append("</cbc:IssueDate>\n");
         appendSupplierParty(sb, payload.branchRuc(), payload.branchName());
 
         int line = 1;
@@ -174,6 +188,7 @@ public class UblXmlGenerator {
             BigDecimal total = bd(sale.get("total"));
             BigDecimal taxable = bd(sale.get("taxable_amount"));
             BigDecimal exempt = bd(sale.get("exempt_amount"));
+            BigDecimal unaffected = bd(sale.get("unaffected_amount"));
             BigDecimal igv = bd(sale.get("igv_amount"));
             String actionCode = "CREDITED".equals(sale.get("status")) || "VOIDED".equals(sale.get("status")) ? "3" : "1";
 
@@ -197,6 +212,12 @@ public class UblXmlGenerator {
                 sb.append("      <cbc:InstructionID>02</cbc:InstructionID>\n");
                 sb.append("    </sac:BillingPayment>\n");
             }
+            if (unaffected.compareTo(BigDecimal.ZERO) > 0) {
+                sb.append("    <sac:BillingPayment>\n");
+                sb.append("      <cbc:PaidAmount currencyID=\"PEN\">").append(fmt2(unaffected)).append("</cbc:PaidAmount>\n");
+                sb.append("      <cbc:InstructionID>03</cbc:InstructionID>\n");
+                sb.append("    </sac:BillingPayment>\n");
+            }
             sb.append("    <cac:TaxTotal><cbc:TaxAmount currencyID=\"PEN\">").append(fmt2(igv)).append("</cbc:TaxAmount></cac:TaxTotal>\n");
             sb.append("  </sac:SummaryDocumentsLine>\n");
         }
@@ -205,7 +226,7 @@ public class UblXmlGenerator {
     }
 
     private String buildVoidCommunicationXml(BillingGateway.SubmissionPayload payload) {
-        LocalDate refDate = payload.referenceDate() != null ? payload.referenceDate() : LocalDate.now();
+        LocalDate refDate = payload.referenceDate() != null ? payload.referenceDate() : LocalDate.now(LIMA_ZONE);
         String voidId = "RA-" + refDate.format(COMPACT_DATE) + "-" + String.format("%03d", payload.submissionId() % 1000);
 
         StringBuilder sb = new StringBuilder();
@@ -213,12 +234,16 @@ public class UblXmlGenerator {
         sb.append("<VoidedDocuments xmlns=\"urn:sunat:names:specification:ubl:peru:schema:xsd:VoidedDocuments-1\"\n");
         sb.append("                 xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\"\n");
         sb.append("                 xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\"\n");
+        sb.append("                 xmlns:ext=\"urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2\"\n");
         sb.append("                 xmlns:sac=\"urn:sunat:names:specification:ubl:peru:schema:xsd:SunatAggregateComponents-1\">\n");
+        sb.append("  <ext:UBLExtensions>\n");
+        sb.append("    <ext:UBLExtension><ext:ExtensionContent/></ext:UBLExtension>\n");
+        sb.append("  </ext:UBLExtensions>\n");
         sb.append("  <cbc:UBLVersionID>2.0</cbc:UBLVersionID>\n");
         sb.append("  <cbc:CustomizationID>1.0</cbc:CustomizationID>\n");
         sb.append("  <cbc:ID>").append(voidId).append("</cbc:ID>\n");
         sb.append("  <cbc:ReferenceDate>").append(refDate.format(ISO_DATE)).append("</cbc:ReferenceDate>\n");
-        sb.append("  <cbc:IssueDate>").append(LocalDate.now().format(ISO_DATE)).append("</cbc:IssueDate>\n");
+        sb.append("  <cbc:IssueDate>").append(LocalDate.now(LIMA_ZONE).format(ISO_DATE)).append("</cbc:IssueDate>\n");
         appendSupplierParty(sb, payload.branchRuc(), payload.branchName());
 
         int line = 1;
@@ -291,22 +316,49 @@ public class UblXmlGenerator {
 
     private void appendInvoiceLine(StringBuilder sb, int lineNum, Map<String, Object> item, String tagName, String qtyTag) {
         int qtyDisp = item.get("quantity_display") != null ? ((Number) item.get("quantity_display")).intValue() : 1;
-        String unitLabel = str(item.get("unit_label"), "NIU");
+        String unitLabel = str(item.get("unit_label"), "UND");
+        String sunatUnitCode = item.get("unit_sunat_code") != null && !String.valueOf(item.get("unit_sunat_code")).isBlank()
+                ? String.valueOf(item.get("unit_sunat_code")).trim()
+                : ("CAJA".equalsIgnoreCase(unitLabel) ? "BX" : "NIU");
         String productName = str(item.get("product_name"), "PRODUCTO");
         String sku = str(item.get("sku"), "SKU");
         BigDecimal taxable = bd(item.get("taxable_amount"));
         BigDecimal igv = bd(item.get("igv_amount"));
         BigDecimal unitPriceIncl = bd(item.get("unit_price_incl_igv"));
+        String taxTypeCode = str(item.get("tax_type_code"), "GRAVADO").trim().toUpperCase();
+        String afectacionCode = item.get("sunat_afectacion_code") != null && !String.valueOf(item.get("sunat_afectacion_code")).isBlank()
+                ? String.valueOf(item.get("sunat_afectacion_code")).trim()
+                : ("EXONERADO".equals(taxTypeCode) ? "20" : ("INAFECTO".equals(taxTypeCode) ? "30" : "10"));
+        BigDecimal taxRate = item.get("tax_rate") != null
+                ? bd(item.get("tax_rate"))
+                : ("GRAVADO".equals(taxTypeCode) ? new BigDecimal("18.00") : new BigDecimal("0.00"));
+        String schemeId = "EXONERADO".equals(taxTypeCode) ? "9997" : ("INAFECTO".equals(taxTypeCode) ? "9998" : "1000");
+        String schemeName = "EXONERADO".equals(taxTypeCode) ? "EXO" : ("INAFECTO".equals(taxTypeCode) ? "INA" : "IGV");
+        BigDecimal unitValWithoutIgv = qtyDisp > 0
+                ? taxable.divide(BigDecimal.valueOf(qtyDisp), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
 
         sb.append("  <cac:").append(tagName).append(">\n");
         sb.append("    <cbc:ID>").append(lineNum).append("</cbc:ID>\n");
-        sb.append("    <cbc:").append(qtyTag).append(" unitCode=\"").append(esc(unitLabel)).append("\">").append(qtyDisp).append("</cbc:").append(qtyTag).append(">\n");
+        sb.append("    <cbc:").append(qtyTag).append(" unitCode=\"").append(esc(sunatUnitCode)).append("\">").append(qtyDisp).append("</cbc:").append(qtyTag).append(">\n");
         sb.append("    <cbc:LineExtensionAmount currencyID=\"PEN\">").append(fmt2(taxable)).append("</cbc:LineExtensionAmount>\n");
         sb.append("    <cac:PricingReference><cac:AlternativeConditionPrice><cbc:PriceAmount currencyID=\"PEN\">")
                 .append(fmt2(unitPriceIncl)).append("</cbc:PriceAmount><cbc:PriceTypeCode>01</cbc:PriceTypeCode></cac:AlternativeConditionPrice></cac:PricingReference>\n");
-        sb.append("    <cac:TaxTotal><cbc:TaxAmount currencyID=\"PEN\">").append(fmt2(igv)).append("</cbc:TaxAmount></cac:TaxTotal>\n");
+        sb.append("    <cac:TaxTotal>\n");
+        sb.append("      <cbc:TaxAmount currencyID=\"PEN\">").append(fmt2(igv)).append("</cbc:TaxAmount>\n");
+        sb.append("      <cac:TaxSubtotal>\n");
+        sb.append("        <cbc:TaxableAmount currencyID=\"PEN\">").append(fmt2(taxable)).append("</cbc:TaxableAmount>\n");
+        sb.append("        <cbc:TaxAmount currencyID=\"PEN\">").append(fmt2(igv)).append("</cbc:TaxAmount>\n");
+        sb.append("        <cac:TaxCategory>\n");
+        sb.append("          <cbc:Percent>").append(fmt2(taxRate)).append("</cbc:Percent>\n");
+        sb.append("          <cbc:TaxExemptionReasonCode>").append(esc(afectacionCode)).append("</cbc:TaxExemptionReasonCode>\n");
+        sb.append("          <cac:TaxScheme><cbc:ID>").append(schemeId).append("</cbc:ID><cbc:Name>").append(schemeName).append("</cbc:Name></cac:TaxScheme>\n");
+        sb.append("        </cac:TaxCategory>\n");
+        sb.append("      </cac:TaxSubtotal>\n");
+        sb.append("    </cac:TaxTotal>\n");
         sb.append("    <cac:Item><cbc:Description>").append(esc(productName)).append("</cbc:Description><cbc:SellersItemIdentification><cbc:ID>")
                 .append(esc(sku)).append("</cbc:ID></cbc:SellersItemIdentification></cac:Item>\n");
+        sb.append("    <cac:Price><cbc:PriceAmount currencyID=\"PEN\">").append(fmt2(unitValWithoutIgv)).append("</cbc:PriceAmount></cac:Price>\n");
         sb.append("  </cac:").append(tagName).append(">\n");
     }
 
@@ -342,7 +394,7 @@ public class UblXmlGenerator {
         String num = String.format("%08d", number != null ? number : 1);
         String igvStr = fmt2(igv);
         String totStr = fmt2(total);
-        String fecStr = (issueDate != null ? issueDate : LocalDate.now()).format(ISO_DATE);
+        String fecStr = (issueDate != null ? issueDate : LocalDate.now(LIMA_ZONE)).format(ISO_DATE);
         String cliTipo = str(customerDocType, "0").trim();
         String cliNum = str(customerDocNumber, "00000000").trim();
         String hash = str(xmlHash, "PENDIENTE").trim();
@@ -358,15 +410,15 @@ public class UblXmlGenerator {
 
     private LocalDate extractDate(Object createdAtObj, LocalDate fallback) {
         if (createdAtObj instanceof java.sql.Timestamp ts) {
-            return ts.toLocalDateTime().toLocalDate();
+            return ts.toInstant().atZone(LIMA_ZONE).toLocalDate();
         }
         if (createdAtObj instanceof java.time.OffsetDateTime odt) {
-            return odt.toLocalDate();
+            return odt.atZoneSameInstant(LIMA_ZONE).toLocalDate();
         }
         if (createdAtObj instanceof java.sql.Date d) {
             return d.toLocalDate();
         }
-        return fallback != null ? fallback : LocalDate.now();
+        return fallback != null ? fallback : LocalDate.now(LIMA_ZONE);
     }
 
     private BigDecimal bd(Object val) {

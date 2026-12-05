@@ -4,7 +4,6 @@ import {
   ArrowRightLeft,
   ClipboardList,
   History,
-  Lock,
   Minus,
   Plus,
   Printer,
@@ -21,7 +20,6 @@ import {
   ErrorState,
   formatDatePE,
   formatPEN,
-  Modal,
   PsychotropicBadge,
   SemaphoreBadge,
   SkeletonRows,
@@ -29,7 +27,18 @@ import {
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import { loadCatalogSnapshot, saveCatalogSnapshot } from '../../core/offline/offlineQueue';
+import { generateIdempotencyKey, parseJsonSafe } from '../../core/utils/uuid';
 import { CartItem, Presentation, Product } from '../../types/pharmacy';
+import PosCreditNoteModal from './components/PosCreditNoteModal';
+import PosCustomerHistoryModal from './components/PosCustomerHistoryModal';
+import PosDiscountPinModal from './components/PosDiscountPinModal';
+import PosPsychotropicModal from './components/PosPsychotropicModal';
+import {
+  computeCartTotal,
+  hasExcessDiscountInCart,
+  needsFacturaRucWarning,
+} from './posCalculations';
 
 type LeftViewMode = 'CATALOG' | 'ORDERS' | 'RECEIPTS';
 
@@ -45,6 +54,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     dataVersion,
     broadcastDataChange,
     notify,
+    queueOfflineOp,
   } = useAppShared();
   const { setDirty, setMeta, openModule } = useMdiWindow(windowId);
 
@@ -63,24 +73,29 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [docType, setDocType] = useState<'BOLETA' | 'FACTURA' | 'NOTA_VENTA'>('BOLETA');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number>(1);
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS'>('CASH');
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER' | 'CREDIT'>('CASH');
+  const [paymentReference, setPaymentReference] = useState<string>('');
   const [cashTendered, setCashTendered] = useState<string>('');
   const [mixedPaymentMode, setMixedPaymentMode] = useState<boolean>(false);
   const [mixedPayments, setMixedPayments] = useState<
-    Array<{ paymentMethod: 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS'; amount: string }>
+    Array<{ paymentMethod: 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER' | 'CREDIT'; amount: string; referenceCode?: string }>
   >([
-    { paymentMethod: 'CASH', amount: '' },
-    { paymentMethod: 'YAPE', amount: '' },
+    { paymentMethod: 'CASH', amount: '', referenceCode: '' },
+    { paymentMethod: 'YAPE', amount: '', referenceCode: '' },
   ]);
+  const [discountPinModalOpen, setDiscountPinModalOpen] = useState<boolean>(false);
+  const [discountSupervisorPin, setDiscountSupervisorPin] = useState<string>('');
   const [catalogFilter, setCatalogFilter] = useState<'ALL' | 'EXPIRING_30' | 'LOW_STOCK' | 'PSYCHOTROPIC'>('ALL');
 
   const [pendingOrders, setPendingOrders] = useState<any[]>([]);
   const [ticketLookup, setTicketLookup] = useState<string>('');
   const [activeOrderId, setActiveOrderId] = useState<number | null>(null);
   const [recentSales, setRecentSales] = useState<any[]>([]);
+  const [submittingCheckout, setSubmittingCheckout] = useState<boolean>(false);
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>(() =>
-    crypto.randomUUID(),
+    generateIdempotencyKey(),
   );
+  const prevWarehouseIdRef = useRef<number>(warehouseId);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Modal Obligatorio de Psicotropicos (DIGEMID)
@@ -134,8 +149,27 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         const data: Product[] = await res.json();
         setProducts(data);
         setHighlightedRow(0);
+        if (!q.trim()) {
+          saveCatalogSnapshot(warehouseId, data);
+        }
       } catch (err: any) {
-        setErrorProducts(err?.message || 'Error de conexión con el servidor.');
+        const cached = loadCatalogSnapshot(warehouseId);
+        if (cached.length > 0) {
+          const term = q.trim().toLowerCase();
+          const filtered = term
+            ? cached.filter(
+                (p) =>
+                  p.name.toLowerCase().includes(term) ||
+                  p.sku.toLowerCase().includes(term) ||
+                  p.activeIngredientsSummary?.toLowerCase().includes(term),
+              )
+            : cached;
+          setProducts(filtered);
+          setHighlightedRow(0);
+          setErrorProducts(null);
+        } else {
+          setErrorProducts(err?.message || 'Error de conexión con el servidor.');
+        }
       } finally {
         setLoadingProducts(false);
       }
@@ -143,10 +177,12 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     [warehouseId],
   );
 
+  const branchId = currentUser?.branchId ?? 1;
+
   const loadPendingOrdersAndSales = useCallback(async () => {
     try {
       const [oRes, sRes] = await Promise.all([
-        fetch('/api/orders/pending?branchId=1'),
+        fetch(`/api/orders/pending?branchId=${branchId}`),
         fetch('/api/sales'),
       ]);
       if (oRes.ok) setPendingOrders(await oRes.json());
@@ -154,18 +190,28 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     } catch {
       // ignore
     }
-  }, []);
+  }, [branchId]);
 
   useEffect(() => {
+    if (prevWarehouseIdRef.current !== warehouseId) {
+      prevWarehouseIdRef.current = warehouseId;
+      setCart((prevCart) => {
+        if (prevCart.length > 0) {
+          notify('err', 'Se cambió de almacén; el carrito fue vaciado para proteger el reparto FEFO.');
+        }
+        return [];
+      });
+      setActiveOrderId(null);
+      setSelectedProdForSubs(null);
+      setSubstitutes([]);
+      setCheckoutIdempotencyKey(generateIdempotencyKey());
+    }
     loadProducts(searchQuery);
     loadPendingOrdersAndSales();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [warehouseId, dataVersion]);
+  }, [warehouseId, dataVersion, branchId]);
 
-  const cartTotal = cart.reduce(
-    (acc, item) => acc + item.presentation.priceInclIgv * item.quantityDisplay - item.discountAmount,
-    0,
-  );
+  const cartTotal = computeCartTotal(cart);
 
   useEffect(() => {
     if (cart.length > 0) {
@@ -375,74 +421,132 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       focusSearchInput();
       return;
     }
-    const res = await fetch('/api/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        branchId: 1,
-        warehouseId,
-        customerId: selectedCustomerId,
-        sellerId: currentUser?.id ?? 1,
-        items: cart.map((c) => ({
-          productId: c.product.id,
-          presentationId: c.presentation.id,
-          quantityDisplay: c.quantityDisplay,
-          discountAmount: c.discountAmount,
-        })),
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      notify(
-        'ok',
-        `Ticket de Preventa #${data.ticketNumber} enviado a Caja (sin descontar lote hasta el cobro).`,
-      );
-      setCart([]);
-      setActiveOrderId(null);
-      setCashTendered('');
-      broadcastDataChange();
-      focusSearchInput();
-    } else {
-      notify('err', data.message || 'Error al registrar preventa');
+    const orderBody = {
+      branchId,
+      warehouseId,
+      customerId: selectedCustomerId,
+      sellerId: currentUser?.id ?? 1,
+      items: cart.map((c) => ({
+        productId: c.product.id,
+        presentationId: c.presentation.id,
+        quantityDisplay: c.quantityDisplay,
+        discountAmount: c.discountAmount,
+      })),
+    };
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orderBody),
+      });
+      const data = await parseJsonSafe(res);
+      if (res.ok && data) {
+        notify(
+          'ok',
+          `Ticket de Preventa #${data.ticketNumber} enviado a Caja (sin descontar lote hasta el cobro).`,
+        );
+        setCart([]);
+        setActiveOrderId(null);
+        setCashTendered('');
+        setCheckoutIdempotencyKey(generateIdempotencyKey());
+        broadcastDataChange();
+        focusSearchInput();
+      } else {
+        notify('err', data?.message || data?.detail || 'Error al registrar preventa');
+      }
+    } catch {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        queueOfflineOp({
+          id: `order-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          endpoint: '/api/orders',
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: orderBody,
+          summary: `Preventa offline (${cart.length} ítems · ${formatPEN(cartTotal)})`,
+        });
+        setCart([]);
+        setActiveOrderId(null);
+        setCashTendered('');
+        notify('ok', 'Sin conexión: Preventa guardada en cola local y se enviará al reconectar.');
+      } else {
+        notify('err', 'Error de conexión al registrar la preventa.');
+      }
     }
   };
 
   const handleLoadOrderIntoPos = async (orderId: number) => {
-    const res = await fetch(`/api/orders/${orderId}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    const loadedCart: CartItem[] = [];
-    for (const row of data.items) {
-      const it = row.item;
-      const fefo = row.fefoPreview;
-      const prod = products.find((p) => p.id === it.product_id);
-      if (prod) {
-        const pres =
-          prod.presentations.find((pr) => pr.id === it.presentation_id) || prod.presentations[0];
-        loadedCart.push({
-          product: prod,
-          presentation: pres,
-          quantityDisplay: it.quantity_display,
-          discountAmount: Number(it.discount_amount || 0),
-          fefoSummary: fefo.summaryText,
-        });
+    try {
+      const res = await fetch(`/api/orders/${orderId}`);
+      if (!res.ok) {
+        const errData = await parseJsonSafe(res);
+        notify('err', errData?.message || errData?.detail || 'No se pudo cargar el pedido.');
+        return;
       }
+      const data = await res.json();
+      let catalogPool = products;
+      const missingIds = (data.items || []).some(
+        (row: any) => !catalogPool.some((p) => p.id === row.item.product_id),
+      );
+      if (missingIds) {
+        const ordWh = data.order?.warehouse_id || warehouseId;
+        const fullCatRes = await fetch(`/api/catalog/products?q=&warehouseId=${ordWh}`);
+        if (fullCatRes.ok) {
+          catalogPool = await fullCatRes.json();
+        }
+      }
+
+      const loadedCart: CartItem[] = [];
+      for (const row of data.items) {
+        const it = row.item;
+        const fefo = row.fefoPreview;
+        const prod = catalogPool.find((p) => p.id === it.product_id);
+        if (prod) {
+          const pres =
+            prod.presentations.find((pr) => pr.id === it.presentation_id) || prod.presentations[0];
+          loadedCart.push({
+            product: prod,
+            presentation: pres,
+            quantityDisplay: it.quantity_display,
+            discountAmount: Number(it.discount_amount || 0),
+            fefoSummary: fefo.summaryText,
+          });
+        }
+      }
+      setCart(loadedCart);
+      setActiveOrderId(orderId);
+      if (data.order?.customer_id) {
+        setSelectedCustomerId(Number(data.order.customer_id));
+      }
+      setCheckoutIdempotencyKey(generateIdempotencyKey());
+      setLeftView('CATALOG');
+      notify('ok', `Ticket #${data.order.ticket_number} recuperado en Caja con asignación FEFO verificada.`);
+      focusSearchInput();
+    } catch {
+      notify('err', 'Error de conexión al recuperar la preventa.');
     }
-    setCart(loadedCart);
-    setActiveOrderId(orderId);
-    setLeftView('CATALOG');
-    notify('ok', `Ticket #${data.order.ticket_number} recuperado en Caja con asignación FEFO verificada.`);
-    focusSearchInput();
   };
 
-  const handleCheckoutSale = async () => {
+  const selectedCustomer = customers.find((c) => Number(c.id) === Number(selectedCustomerId));
+  const facturaNeedsRuc = needsFacturaRucWarning(docType, selectedCustomer);
+  const hasExcessDiscount = hasExcessDiscountInCart(cart);
+
+  const handleCheckoutSale = async (overrideSupervisorPin?: string) => {
+    if (submittingCheckout) return;
     if (!canSell) {
       notify('err', 'Su rol no tiene permiso para cobrar ventas (POS_SELL). Genere una Preventa [F8].');
+      return;
+    }
+    if (!hasOpenCashSession) {
+      notify('err', 'No hay un turno de caja abierto. Abra un turno en "Clientes & Turno" antes de cobrar.');
       return;
     }
     if (cart.length === 0) {
       notify('err', 'El carrito de venta está vacío. Escanee o busque un medicamento (F2).');
       focusSearchInput();
+      return;
+    }
+    if (facturaNeedsRuc) {
+      notify('err', 'Para emitir FACTURA seleccione un cliente con RUC de 11 dígitos.');
       return;
     }
 
@@ -465,18 +569,28 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       return;
     }
 
+    const effectivePin = (overrideSupervisorPin || '').trim();
+    if (hasExcessDiscount && !effectivePin) {
+      setDiscountSupervisorPin('');
+      setDiscountPinModalOpen(true);
+      return;
+    }
+
     let paymentsPayload: Array<{
       paymentMethod: string;
       amount: number;
       cashReceived: number;
       cashChange: number;
+      referenceCode?: string | null;
     }>;
 
+    const roundedTotal = Math.round(cartTotal * 100) / 100;
     if (mixedPaymentMode) {
       const parsed = mixedPayments
         .map((mp) => ({
           paymentMethod: mp.paymentMethod,
           amount: Math.round(Number(mp.amount || 0) * 100) / 100,
+          referenceCode: mp.referenceCode?.trim() || null,
         }))
         .filter((mp) => mp.amount > 0);
 
@@ -485,11 +599,10 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         return;
       }
       const sum = Math.round(parsed.reduce((acc, p) => acc + p.amount, 0) * 100) / 100;
-      const expected = Math.round(cartTotal * 100) / 100;
-      if (Math.abs(sum - expected) > 0.005) {
+      if (Math.abs(sum - roundedTotal) > 0.005) {
         notify(
           'err',
-          `Los pagos mixtos (${formatPEN(sum)}) deben coincidir exactamente con el total (${formatPEN(expected)}).`,
+          `Los pagos mixtos (${formatPEN(sum)}) deben coincidir exactamente con el total (${formatPEN(roundedTotal)}).`,
         );
         return;
       }
@@ -498,71 +611,113 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         amount: p.amount,
         cashReceived: p.amount,
         cashChange: 0,
+        referenceCode: p.referenceCode,
       }));
     } else {
+      if (paymentMethod === 'CASH' && cashTendered.trim() !== '' && cashTenderedNum < roundedTotal) {
+        notify('err', `El efectivo recibido (${formatPEN(cashTenderedNum)}) es menor al total (${formatPEN(roundedTotal)}).`);
+        return;
+      }
+      const roundedChange = Math.round(cashChangeAmount * 100) / 100;
       paymentsPayload = [
         {
           paymentMethod,
-          amount: Math.round(cartTotal * 100) / 100,
+          amount: roundedTotal,
           cashReceived:
-            paymentMethod === 'CASH' && cashTenderedNum >= cartTotal ? cashTenderedNum : cartTotal,
-          cashChange: cashChangeAmount,
+            paymentMethod === 'CASH' && cashTenderedNum >= roundedTotal ? cashTenderedNum : roundedTotal,
+          cashChange: roundedChange,
+          referenceCode:
+            paymentMethod !== 'CASH' && paymentMethod !== 'CREDIT' ? paymentReference.trim() || null : null,
         },
       ];
     }
 
-    const res = await fetch('/api/sales', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': checkoutIdempotencyKey,
-      },
-      body: JSON.stringify({
-        branchId: 1,
-        warehouseId,
-        cashSessionId: activeCashSession?.id ?? null,
-        orderId: activeOrderId,
-        docType,
-        customerId: selectedCustomerId,
-        sellerId: currentUser?.id ?? 1,
-        cashierId: currentUser?.id ?? 1,
-        idempotencyKey: checkoutIdempotencyKey,
-        items: cart.map((c) => ({
-          productId: c.product.id,
-          presentationId: c.presentation.id,
-          quantityDisplay: c.quantityDisplay,
-          discountAmount: c.discountAmount,
-          doctorId: c.doctorId,
-          prescriptionCode: c.prescriptionCode,
-          patientName: c.patientName,
-          patientDocNumber: c.patientDocNumber,
-        })),
-        payments: paymentsPayload,
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      notify(
-        'ok',
-        `Comprobante ${data.documentNumber} emitido (${formatPEN(data.total)}) — Lotes FEFO descontados.`,
-      );
-      setCart([]);
-      setActiveOrderId(null);
-      setCashTendered('');
-      setMixedPaymentMode(false);
-      setMixedPayments([
-        { paymentMethod: 'CASH', amount: '' },
-        { paymentMethod: 'YAPE', amount: '' },
-      ]);
-      setCheckoutIdempotencyKey(crypto.randomUUID());
-      broadcastDataChange();
-      if (autoPrintTicket && data.id) {
-        setTicketSaleId(Number(data.id));
+    setSubmittingCheckout(true);
+    const saleBody = {
+      branchId,
+      warehouseId,
+      cashSessionId: activeCashSession?.id ?? null,
+      orderId: activeOrderId,
+      docType,
+      customerId: selectedCustomerId,
+      sellerId: currentUser?.id ?? 1,
+      cashierId: currentUser?.id ?? 1,
+      idempotencyKey: checkoutIdempotencyKey,
+      supervisorPin: effectivePin || null,
+      items: cart.map((c) => ({
+        productId: c.product.id,
+        presentationId: c.presentation.id,
+        quantityDisplay: c.quantityDisplay,
+        discountAmount: c.discountAmount,
+        doctorId: c.doctorId,
+        prescriptionCode: c.prescriptionCode,
+        patientName: c.patientName,
+        patientDocNumber: c.patientDocNumber,
+      })),
+      payments: paymentsPayload,
+    };
+    try {
+      const res = await fetch('/api/sales', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': checkoutIdempotencyKey,
+        },
+        body: JSON.stringify(saleBody),
+      });
+      const data = await parseJsonSafe(res);
+      if (res.ok && data) {
+        notify(
+          'ok',
+          `Comprobante ${data.documentNumber} emitido (${formatPEN(data.total)}) — Lotes FEFO descontados.`,
+        );
+        setCart([]);
+        setActiveOrderId(null);
+        setCashTendered('');
+        setPaymentReference('');
+        setDiscountPinModalOpen(false);
+        setDiscountSupervisorPin('');
+        setMixedPaymentMode(false);
+        setMixedPayments([
+          { paymentMethod: 'CASH', amount: '', referenceCode: '' },
+          { paymentMethod: 'YAPE', amount: '', referenceCode: '' },
+        ]);
+        setCheckoutIdempotencyKey(generateIdempotencyKey());
+        broadcastDataChange();
+        if (autoPrintTicket && data.id) {
+          setTicketSaleId(Number(data.id));
+        } else {
+          focusSearchInput();
+        }
       } else {
-        focusSearchInput();
+        notify('err', data?.message || data?.detail || 'Error al procesar venta');
       }
-    } else {
-      notify('err', data.message || 'Error al procesar venta');
+    } catch {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        queueOfflineOp({
+          id: checkoutIdempotencyKey,
+          endpoint: '/api/sales',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Idempotency-Key': checkoutIdempotencyKey,
+          },
+          body: saleBody,
+          summary: `${docType} offline (${cart.length} ítems · ${formatPEN(cartTotal)})`,
+        });
+        setCart([]);
+        setActiveOrderId(null);
+        setCashTendered('');
+        setPaymentReference('');
+        setDiscountPinModalOpen(false);
+        setDiscountSupervisorPin('');
+        setCheckoutIdempotencyKey(generateIdempotencyKey());
+        notify('ok', 'Sin conexión: Venta encolada con Idempotency-Key para sincronización automática.');
+      } else {
+        notify('err', 'Error de conexión con el servidor al cobrar. Puede reintentar sin duplicar la venta.');
+      }
+    } finally {
+      setSubmittingCheckout(false);
     }
   };
 
@@ -573,33 +728,39 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       notify('err', 'Ingrese el PIN de Supervisor para autorizar la Nota de Crédito.');
       return;
     }
-    const res = await fetch(`/api/sales/${ncModalSale.id}/credit-note`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        supervisorPin: ncSupervisorPin.trim(),
-        reasonCode: ncReasonCode,
-        reason: ncReasonText.trim(),
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      notify(
-        'ok',
-        `Nota de Crédito ${data.creditNoteDocument} emitida. Se devolvieron las unidades exactas a ${data.lotsRestored} lote(s).`,
-      );
-      setNcModalSale(null);
-      setNcSupervisorPin('');
-      broadcastDataChange();
-    } else {
-      notify('err', data.message || 'No se pudo emitir la Nota de Crédito');
+    try {
+      const res = await fetch(`/api/sales/${ncModalSale.id}/credit-note`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          supervisorPin: ncSupervisorPin.trim(),
+          reasonCode: ncReasonCode,
+          reason: ncReasonText.trim(),
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (res.ok && data) {
+        notify(
+          'ok',
+          `Nota de Crédito ${data.creditNoteDocument} emitida. Se devolvieron las unidades exactas a ${data.lotsRestored} lote(s).`,
+        );
+        setNcModalSale(null);
+        setNcSupervisorPin('');
+        broadcastDataChange();
+      } else {
+        notify('err', data?.message || data?.detail || 'No se pudo emitir la Nota de Crédito');
+      }
+    } catch {
+      notify('err', 'Error de conexión al emitir la Nota de Crédito.');
     }
   };
 
   // Atajos de teclado exclusivos de la ventana POS activa
   useEffect(() => {
     if (!isActive) return;
+    const anyModalOpen = psychoModalOpen || historyModalOpen || ncModalSale !== null || ticketSaleId !== null;
     const handler = (e: KeyboardEvent) => {
+      if (anyModalOpen) return;
       if (e.key === 'F2') {
         e.preventDefault();
         setLeftView('CATALOG');
@@ -612,7 +773,21 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         handleCreateOrder();
       } else if (e.key === 'F12') {
         e.preventDefault();
-        handleCheckoutSale();
+        if (hasOpenCashSession && !submittingCheckout) {
+          handleCheckoutSale();
+        } else if (!hasOpenCashSession) {
+          notify('err', 'No hay turno de caja abierto para cobrar.');
+        }
+      } else if (e.key === 'Escape') {
+        if (selectedProdForSubs) {
+          e.preventDefault();
+          setSelectedProdForSubs(null);
+          setSubstitutes([]);
+        } else if (searchQuery) {
+          e.preventDefault();
+          setSearchQuery('');
+          loadProducts('');
+        }
       }
     };
     window.addEventListener('keydown', handler);
@@ -1274,6 +1449,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                       setCart([]);
                       setActiveOrderId(null);
                       setCashTendered('');
+                      setCheckoutIdempotencyKey(generateIdempotencyKey());
                       focusSearchInput();
                     }}
                     className="px-2 py-1 rounded-md text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/60"
@@ -1285,7 +1461,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
             </div>
 
             {/* Selector de Cliente */}
-            <div className="shrink-0">
+            <div className="shrink-0 space-y-1">
               <select
                 aria-label="Cliente"
                 value={selectedCustomerId}
@@ -1298,6 +1474,11 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                   </option>
                 ))}
               </select>
+              {facturaNeedsRuc && (
+                <div className="rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  Advertencia SUNAT: La Factura requiere un cliente con RUC de 11 dígitos.
+                </div>
+              )}
             </div>
 
             {/* Lista del Carrito con espacio amplio */}
@@ -1334,6 +1515,31 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                         </span>
 
                         <div className="flex items-center gap-1">
+                          <label className="text-[10px] text-slate-500 mr-0.5" title={`Desc. máx sin PIN: ${item.product.maxDiscountPct ?? 0}%`}>
+                            Desc S/
+                          </label>
+                          <input
+                            type="number"
+                            step="0.10"
+                            min={0}
+                            value={item.discountAmount || ''}
+                            placeholder="0.00"
+                            onChange={(e) => {
+                              const raw = Math.max(0, Number(e.target.value || 0));
+                              const gross = item.presentation.priceInclIgv * item.quantityDisplay;
+                              const clamped = Math.min(raw, gross);
+                              setCart((prev) =>
+                                prev.map((c, i) => (i === idx ? { ...c, discountAmount: clamped } : c)),
+                              );
+                            }}
+                            className={`w-14 h-6 rounded border px-1 text-right text-[11px] font-semibold tabular-nums ${
+                              item.discountAmount > 0 &&
+                              (item.discountAmount / Math.max(0.01, item.presentation.priceInclIgv * item.quantityDisplay)) * 100 >
+                                Number(item.product.maxDiscountPct ?? 0) + 0.001
+                                ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                                : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-white'
+                            }`}
+                          />
                           <button
                             type="button"
                             onClick={() => updateCartItemQty(idx, item.quantityDisplay - 1)}
@@ -1443,14 +1649,16 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
 
               {!mixedPaymentMode ? (
                 <>
-                  {/* Medios de pago en botones segmentados estilo referencia */}
-                  <div className="grid grid-cols-4 gap-1.5 text-xs">
+                  {/* Medios de pago en botones segmentados */}
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-xs">
                     {(
                       [
                         { key: 'CASH', label: 'Efectivo' },
                         { key: 'YAPE', label: 'Yape' },
                         { key: 'PLIN', label: 'Plin' },
                         { key: 'CARD_POS', label: 'Tarjeta' },
+                        { key: 'TRANSFER', label: 'Transf.' },
+                        { key: 'CREDIT', label: 'Crédito' },
                       ] as const
                     ).map((pm) => (
                       <button
@@ -1467,6 +1675,28 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                       </button>
                     ))}
                   </div>
+
+                  {paymentMethod !== 'CASH' && paymentMethod !== 'CREDIT' && (
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="text-slate-500 font-medium shrink-0">N° Op. / Ref:</span>
+                      <input
+                        type="text"
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        placeholder="Opcional (ej. Yape 839201)"
+                        className="flex-1 bg-[var(--surface-tint)]/50 dark:bg-slate-900 border border-[var(--surface-border)] rounded-lg px-2 py-1 text-xs"
+                      />
+                    </div>
+                  )}
+
+                  {paymentMethod === 'CREDIT' && (
+                    <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200 flex items-center justify-between">
+                      <span>Venta al Crédito (CxC):</span>
+                      <span className="font-bold tabular-nums">
+                        Límite: {formatPEN(selectedCustomer?.credit_limit ?? 0)} · Deuda: {formatPEN(selectedCustomer?.current_debt ?? 0)}
+                      </span>
+                    </div>
+                  )}
 
                   {paymentMethod === 'CASH' && (
                     <div className="flex items-center justify-between gap-2 text-xs">
@@ -1512,7 +1742,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                           const next = [...mixedPayments];
                           next[idx] = {
                             ...next[idx],
-                            paymentMethod: e.target.value as 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS',
+                            paymentMethod: e.target.value as 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER' | 'CREDIT',
                           };
                           setMixedPayments(next);
                         }}
@@ -1522,7 +1752,22 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                         <option value="YAPE">Yape</option>
                         <option value="PLIN">Plin</option>
                         <option value="CARD_POS">Tarjeta POS</option>
+                        <option value="TRANSFER">Transferencia</option>
+                        <option value="CREDIT">Crédito CxC</option>
                       </select>
+                      {mp.paymentMethod !== 'CASH' && mp.paymentMethod !== 'CREDIT' && (
+                        <input
+                          type="text"
+                          value={mp.referenceCode || ''}
+                          onChange={(e) => {
+                            const next = [...mixedPayments];
+                            next[idx] = { ...next[idx], referenceCode: e.target.value };
+                            setMixedPayments(next);
+                          }}
+                          placeholder="Ref."
+                          className="w-20 bg-white dark:bg-slate-900 border border-[var(--surface-border)] rounded-lg px-1.5 py-1 text-[11px]"
+                        />
+                      )}
                       <input
                         type="number"
                         step="0.01"
@@ -1640,15 +1885,15 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                 </button>
                 <button
                   type="button"
-                  disabled={!canSell || !hasOpenCashSession}
-                  onClick={handleCheckoutSale}
+                  disabled={!canSell || !hasOpenCashSession || submittingCheckout}
+                  onClick={() => handleCheckoutSale()}
                   className={`col-span-8 py-2.5 px-3 rounded-lg font-bold text-sm shadow-sm transition-colors tabular-nums ${
-                    canSell && hasOpenCashSession
+                    canSell && hasOpenCashSession && !submittingCheckout
                       ? 'bg-brand-600 hover:bg-brand-700 text-white'
                       : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400 cursor-not-allowed'
                   }`}
                 >
-                  Cobrar {formatPEN(cartTotal)} [F12]
+                  {submittingCheckout ? 'Procesando cobro...' : `Cobrar ${formatPEN(cartTotal)} [F12]`}
                 </button>
               </div>
             </div>
@@ -1657,233 +1902,60 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       </div>
 
       {/* MODAL OBLIGATORIO DE PSICOTROPICOS (DIGEMID) */}
-      <Modal
+      <PosPsychotropicModal
         open={psychoModalOpen}
-        title="Control Obligatorio de Receta Médica — Medicamento Psicotrópico (DIGEMID)"
-        subtitle={psychoPendingItem ? `Medicamento: ${psychoPendingItem.product.name}` : ''}
+        pendingItem={psychoPendingItem}
+        doctors={masters.doctors || []}
+        doctorId={psychoDoctorId}
+        onDoctorIdChange={setPsychoDoctorId}
+        prescriptionCode={psychoPrescriptionCode}
+        onPrescriptionCodeChange={setPsychoPrescriptionCode}
+        patientDoc={psychoPatientDoc}
+        onPatientDocChange={setPsychoPatientDoc}
+        patientName={psychoPatientName}
+        onPatientNameChange={setPsychoPatientName}
         onClose={() => {
           setPsychoModalOpen(false);
           setPsychoPendingItem(null);
           focusSearchInput();
         }}
-      >
-        <form onSubmit={handleConfirmPsychotropicModal} className="space-y-3 text-xs">
-          <div className="p-2.5 rounded-lg bg-violet-50 dark:bg-violet-950/60 border border-violet-300 dark:border-violet-700 flex items-center gap-2 text-violet-900 dark:text-violet-200">
-            <ShieldAlert className="w-4 h-4 text-violet-700 dark:text-violet-300 shrink-0" />
-            <span>
-              Este producto está sujeto a fiscalización sanitaria. No se puede dispensar sin registrar el CMP del médico, el código de receta y la identidad del paciente.
-            </span>
-          </div>
-
-          <div>
-            <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-              Médico Prescriptor (Colegio Médico del Perú — CMP) *
-            </label>
-            <select
-              required
-              value={psychoDoctorId}
-              onChange={(e) => setPsychoDoctorId(Number(e.target.value))}
-              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-semibold"
-            >
-              {masters.doctors?.map((d: any) => (
-                <option key={d.id} value={d.id}>
-                  CMP {d.cmp_number} — {d.full_name} ({d.specialty})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-                N° / Código de Receta Especial *
-              </label>
-              <input
-                type="text"
-                required
-                autoFocus
-                value={psychoPrescriptionCode}
-                onChange={(e) => setPsychoPrescriptionCode(e.target.value)}
-                placeholder="Ej. REC-2026-00412"
-                className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono uppercase"
-              />
-            </div>
-            <div>
-              <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-                DNI / Doc. del Paciente
-              </label>
-              <input
-                type="text"
-                value={psychoPatientDoc}
-                onChange={(e) => setPsychoPatientDoc(e.target.value)}
-                placeholder="8 dígitos"
-                className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-              Apellidos y Nombres del Paciente *
-            </label>
-            <input
-              type="text"
-              required
-              value={psychoPatientName}
-              onChange={(e) => setPsychoPatientName(e.target.value)}
-              placeholder="Nombre completo del paciente en la receta"
-              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white uppercase"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-            <button
-              type="button"
-              onClick={() => {
-                setPsychoModalOpen(false);
-                setPsychoPendingItem(null);
-                focusSearchInput();
-              }}
-              className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold"
-            >
-              Cancelar (Esc)
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-violet-700 hover:bg-violet-800 text-white font-bold shadow-sm"
-            >
-              Registrar Receta y Agregar al Ticket
-            </button>
-          </div>
-        </form>
-      </Modal>
+        onSubmit={handleConfirmPsychotropicModal}
+      />
 
       {/* MODAL F6: HISTORIAL DE COMPRAS DEL CLIENTE */}
-      <Modal
+      <PosCustomerHistoryModal
         open={historyModalOpen}
-        title="Historial de Compras del Cliente (F6)"
-        subtitle="Últimos medicamentos dispensados al cliente seleccionado"
+        history={customerHistory}
         onClose={() => {
           setHistoryModalOpen(false);
           focusSearchInput();
         }}
-        maxWidth="max-w-2xl"
-      >
-        {customerHistory.length === 0 ? (
-          <p className="text-xs text-slate-500 py-6 text-center">
-            No se registran compras previas para este cliente.
-          </p>
-        ) : (
-          <div className="max-h-[320px] overflow-y-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-500">
-                  <th className="py-2 px-2">Fecha</th>
-                  <th className="py-2 px-2">Comprobante</th>
-                  <th className="py-2 px-2">Medicamento</th>
-                  <th className="py-2 px-2 text-right">Cant.</th>
-                  <th className="py-2 px-2 text-right">Importe</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {customerHistory.map((h, i) => (
-                  <tr key={i}>
-                    <td className="py-2 px-2 tabular-nums">
-                      {new Date(h.created_at).toLocaleDateString('es-PE')}
-                    </td>
-                    <td className="py-2 px-2 font-mono font-bold">{h.document_number}</td>
-                    <td className="py-2 px-2 font-semibold text-slate-900 dark:text-white">
-                      {h.product_name}
-                    </td>
-                    <td className="py-2 px-2 text-right tabular-nums">
-                      {h.quantity_display} {h.unit_label}
-                    </td>
-                    <td className="py-2 px-2 text-right font-bold tabular-nums">
-                      {formatPEN(h.line_total)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Modal>
+      />
 
       {/* MODAL DE CONFIRMACION DESTRUCTIVA: NOTA DE CREDITO CON MOTIVO Y PIN SUPERVISOR */}
-      <Modal
-        open={Boolean(ncModalSale)}
-        title="Confirmar Emisión de Nota de Crédito y Reversión de Lotes"
-        subtitle={
-          ncModalSale
-            ? `Comprobante original: ${ncModalSale.doc_type} ${ncModalSale.full_document} (${formatPEN(ncModalSale.total)})`
-            : ''
-        }
+      <PosCreditNoteModal
+        sale={ncModalSale}
+        reasonCode={ncReasonCode}
+        onReasonCodeChange={setNcReasonCode}
+        reasonText={ncReasonText}
+        onReasonTextChange={setNcReasonText}
+        supervisorPin={ncSupervisorPin}
+        onSupervisorPinChange={setNcSupervisorPin}
         onClose={() => setNcModalSale(null)}
-      >
-        <form onSubmit={handleConfirmCreditNote} className="space-y-3 text-xs">
-          <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-800 text-red-900 dark:text-red-200">
-            <div className="font-bold">Se revertirán los siguientes lotes al almacén:</div>
-            <div className="font-mono mt-1">{ncModalSale?.lots_consumed_summary || 'Lotes asociados'}</div>
-          </div>
+        onSubmit={handleConfirmCreditNote}
+      />
 
-          <div>
-            <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-              Tipo de Nota de Crédito (Catálogo SUNAT 09) *
-            </label>
-            <select
-              value={ncReasonCode}
-              onChange={(e) => setNcReasonCode(e.target.value)}
-              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white mb-2"
-            >
-              <option value="01">01 — Anulación de la operación</option>
-              <option value="06">06 — Devolución total</option>
-              <option value="07">07 — Devolución por ítem</option>
-            </select>
-            <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-              Descripción del Motivo *
-            </label>
-            <input
-              type="text"
-              required
-              value={ncReasonText}
-              onChange={(e) => setNcReasonText(e.target.value)}
-              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white"
-            />
-          </div>
-
-          <div>
-            <label className="text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 mb-1">
-              <Lock className="w-3.5 h-3.5 text-brand-600" />
-              PIN de Autorización de Supervisor / Q.F. *
-            </label>
-            <input
-              type="password"
-              required
-              autoFocus
-              value={ncSupervisorPin}
-              onChange={(e) => setNcSupervisorPin(e.target.value)}
-              placeholder="PIN (Demo: 1234)"
-              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
-            <button
-              type="button"
-              onClick={() => setNcModalSale(null)}
-              className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-semibold"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold shadow-sm"
-            >
-              Autorizar Nota de Crédito y Revertir Lotes
-            </button>
-          </div>
-        </form>
-      </Modal>
+      {/* MODAL PIN SUPERVISOR POR DESCUENTO EXCESIVO */}
+      <PosDiscountPinModal
+        open={discountPinModalOpen}
+        pin={discountSupervisorPin}
+        onPinChange={setDiscountSupervisorPin}
+        onClose={() => setDiscountPinModalOpen(false)}
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleCheckoutSale(discountSupervisorPin);
+        }}
+      />
 
       {/* MODAL DE TICKET TERMICO 80 MM */}
       <ThermalTicket80mmModal

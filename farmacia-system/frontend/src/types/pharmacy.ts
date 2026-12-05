@@ -55,7 +55,7 @@ export interface CartItem {
 }
 
 export interface PaymentLine {
-  paymentMethod: 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER';
+  paymentMethod: 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER' | 'CREDIT';
   amount: number;
   referenceCode?: string;
 }
@@ -67,6 +67,7 @@ export interface MastersData {
   therapeuticActions: any[];
   pharmaceuticalForms: any[];
   units: any[];
+  taxTypes?: any[];
   suppliers: any[];
   doctors: any[];
 }

@@ -4,10 +4,11 @@ import { formatDatePE } from '../../components/ui/DesignSystem';
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import { parseJsonSafe } from '../../core/utils/uuid';
 import { Product } from '../../types/pharmacy';
 
 export default function InventoryModule({ windowId, params }: MdiModuleProps) {
-  const { warehouseId, dataVersion, broadcastDataChange, notify } = useAppShared();
+  const { warehouseId, currentUser, dataVersion, broadcastDataChange, notify } = useAppShared();
   const { setDirty, setMeta } = useMdiWindow(windowId);
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -18,6 +19,7 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
   const [adjLotCode, setAdjLotCode] = useState<string>('');
   const [adjExpDate, setAdjExpDate] = useState<string>('2027-12-31');
   const [adjQtyBase, setAdjQtyBase] = useState<number>(10);
+  const [adjUnitCost, setAdjUnitCost] = useState<string>('0.5000');
   const [adjReason, setAdjReason] = useState<string>('Reajuste de inventario físico');
   const [adjSupervisorPin, setAdjSupervisorPin] = useState<string>('');
   const [hasEdits, setHasEdits] = useState<boolean>(false);
@@ -28,18 +30,26 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
         fetch(`/api/catalog/products?q=&warehouseId=${warehouseId}`),
         fetch(`/api/inventory/lots?warehouseId=${warehouseId}&productId=${adjProductId}`),
       ]);
-      if (pRes.ok) setProducts(await pRes.json());
+      if (pRes.ok) {
+        const prodList: Product[] = await pRes.json();
+        setProducts(prodList);
+        const match = prodList.find((p) => p.id === adjProductId);
+        if (match && match.avgCost !== undefined && match.avgCost !== null) {
+          setAdjUnitCost((prev) => (hasEdits ? prev : Number(match.avgCost).toFixed(4)));
+        }
+      }
       if (lRes.ok) {
         const list = await lRes.json();
         setAdjLots(list);
-        if (list.length > 0 && !list.some((x: any) => x.lot_id === adjSelectedLotId)) {
-          setAdjSelectedLotId(list[0].lot_id);
-        }
+        setAdjSelectedLotId((prev) => {
+          if (list.length === 0) return null;
+          return list.some((x: any) => x.lot_id === prev) ? prev : list[0].lot_id;
+        });
       }
     } catch {
       // ignore
     }
-  }, [warehouseId, adjProductId, adjSelectedLotId]);
+  }, [warehouseId, adjProductId, hasEdits]);
 
   useEffect(() => {
     loadProductsAndLots();
@@ -73,36 +83,41 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
 
   const handleSaveAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/inventory/adjustments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        warehouseId,
-        adjustmentType: adjType,
-        reason: adjReason,
-        userId: 1,
-        supervisorPin: adjSupervisorPin,
-        items: [
-          {
-            productId: adjProductId,
-            lotId: adjType === 'OUT_09' ? adjSelectedLotId : null,
-            lotCode: adjType === 'OUT_09' ? null : adjLotCode,
-            expirationDate: adjExpDate,
-            quantityBase: adjQtyBase,
-            unitCost: 0.5,
-          },
-        ],
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      notify('ok', `Movimiento ${adjType} grabado en Kardex y Lotes correctamente.`);
-      setAdjLotCode('');
-      setAdjSupervisorPin('');
-      setHasEdits(false);
-      broadcastDataChange();
-    } else {
-      notify('err', data.message || 'Error en reajuste');
+    const parsedCost = Number(adjUnitCost);
+    try {
+      const res = await fetch('/api/inventory/adjustments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          warehouseId,
+          adjustmentType: adjType,
+          reason: adjReason,
+          userId: currentUser?.id ?? 1,
+          supervisorPin: adjSupervisorPin,
+          items: [
+            {
+              productId: adjProductId,
+              lotId: adjType === 'OUT_09' ? adjSelectedLotId : null,
+              lotCode: adjType === 'OUT_09' ? null : adjLotCode,
+              expirationDate: adjExpDate,
+              quantityBase: adjQtyBase,
+              unitCost: Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : 0,
+            },
+          ],
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (res.ok) {
+        notify('ok', `Movimiento ${adjType} grabado en Kardex y Lotes correctamente.`);
+        setAdjLotCode('');
+        setAdjSupervisorPin('');
+        setHasEdits(false);
+        broadcastDataChange();
+      } else {
+        notify('err', data?.message || data?.detail || 'Error en reajuste');
+      }
+    } catch {
+      notify('err', 'Error de conexión al guardar el reajuste.');
     }
   };
 
@@ -222,7 +237,7 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className={`grid ${adjType === 'OUT_09' ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
             <div>
               <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
                 Cantidad (en Unidad Base)
@@ -238,6 +253,24 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
                 className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-right text-slate-900 dark:text-white font-bold tabular-nums"
               />
             </div>
+            {adjType !== 'OUT_09' && (
+              <div>
+                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                  Costo Unit. (S/)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.0001"
+                  value={adjUnitCost}
+                  onChange={(e) => {
+                    setAdjUnitCost(e.target.value);
+                    setHasEdits(true);
+                  }}
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-right text-slate-900 dark:text-white font-bold tabular-nums"
+                />
+              </div>
+            )}
             <div>
               <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
                 Motivo Obligatorio

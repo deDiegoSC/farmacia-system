@@ -22,6 +22,12 @@ import {
   PatternId,
   THEME_PRESETS,
 } from '../../core/theme/userAppearance';
+import RegistersSeriesAdminPanel from './components/RegistersSeriesAdminPanel';
+import SunatAdminPanel from './components/SunatAdminPanel';
+import SuppliersAdminPanel from './components/SuppliersAdminPanel';
+import UsersAdminPanel from './components/UsersAdminPanel';
+
+type SettingsTab = 'APPEARANCE' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS';
 
 const PATTERNS: Array<{ id: PatternId; name: string; desc: string; previewClass: string }> = [
   {
@@ -52,8 +58,11 @@ export default function SettingsModule(_props: MdiModuleProps) {
     darkMode,
     setDarkMode,
     currentUser,
+    hasPermission,
     notify,
   } = useAppShared();
+  const isAdmin = hasPermission('USERS_ADMIN');
+  const [activeTab, setActiveTab] = useState<SettingsTab>('APPEARANCE');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [urlDraft, setUrlDraft] = useState<string>(
@@ -128,6 +137,39 @@ export default function SettingsModule(_props: MdiModuleProps) {
           </button>
         </div>
 
+        {isAdmin && (
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { key: 'APPEARANCE', label: 'Apariencia y Preferencias' },
+                { key: 'SUNAT', label: 'Facturación SUNAT & Certificado' },
+                { key: 'SUPPLIERS', label: 'Proveedores' },
+                { key: 'REGISTERS', label: 'Cajas y Series' },
+                { key: 'USERS', label: 'Usuarios y Roles' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveTab(t.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                  activeTab === t.key
+                    ? 'bg-brand-600 text-white border-brand-600'
+                    : 'bg-white dark:bg-slate-900 border-[var(--surface-border)] text-slate-700 dark:text-slate-200 hover:bg-[var(--surface-tint)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {isAdmin && activeTab === 'SUNAT' && <SunatAdminPanel />}
+        {isAdmin && activeTab === 'SUPPLIERS' && <SuppliersAdminPanel />}
+        {isAdmin && activeTab === 'REGISTERS' && <RegistersSeriesAdminPanel />}
+        {isAdmin && activeTab === 'USERS' && <UsersAdminPanel />}
+
+        {activeTab === 'APPEARANCE' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* COLUMNA IZQUIERDA: Color + Fondo con imagen */}
           <div className="lg:col-span-7 space-y-4">
@@ -668,6 +710,7 @@ export default function SettingsModule(_props: MdiModuleProps) {
             </section>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

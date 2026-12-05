@@ -1,14 +1,126 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Search } from 'lucide-react';
-import { formatPEN, PsychotropicBadge, StockBadge } from '../../components/ui/DesignSystem';
+import { ExternalLink, Plus, Search } from 'lucide-react';
+import { formatPEN, Modal, PsychotropicBadge, StockBadge } from '../../components/ui/DesignSystem';
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import { parseJsonSafe } from '../../core/utils/uuid';
 import { Product } from '../../types/pharmacy';
 
 export default function CatalogModule({ windowId }: MdiModuleProps) {
-  const { warehouseId, dataVersion } = useAppShared();
+  const { warehouseId, dataVersion, masters, hasPermission, broadcastDataChange, notify } = useAppShared();
   const { openModule, setMeta } = useMdiWindow(windowId);
+  const canWriteCatalog = hasPermission('CATALOG_WRITE');
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [creatingProduct, setCreatingProduct] = useState(false);
+  const [newProd, setNewProd] = useState({
+    sku: '',
+    name: '',
+    laboratoryId: 0,
+    therapeuticActionId: 0,
+    pharmaceuticalFormId: 0,
+    baseUnitId: 0,
+    allowFraction: true,
+    taxTypeCode: 'GRAVADO',
+    maxDiscountPct: '5',
+    incentivePerPack: '0',
+    minStock: '10',
+    shelfLocation: '',
+    sanitaryRegistration: '',
+    isPsychotropic: false,
+    requiresPrescription: false,
+    defaultPriceInclIgv: '10.00',
+    defaultBarcode: '',
+    activeIngredientId: 0,
+    concentration: '',
+  });
+
+  const openCreateModal = () => {
+    setNewProd({
+      sku: '',
+      name: '',
+      laboratoryId: masters.laboratories[0]?.id || 1,
+      therapeuticActionId: masters.therapeuticActions[0]?.id || 1,
+      pharmaceuticalFormId: masters.pharmaceuticalForms[0]?.id || 1,
+      baseUnitId: masters.units[0]?.id || 1,
+      allowFraction: true,
+      taxTypeCode: masters.taxTypes?.[0]?.code || 'GRAVADO',
+      maxDiscountPct: '5',
+      incentivePerPack: '0',
+      minStock: '10',
+      shelfLocation: '',
+      sanitaryRegistration: '',
+      isPsychotropic: false,
+      requiresPrescription: false,
+      defaultPriceInclIgv: '10.00',
+      defaultBarcode: '',
+      activeIngredientId: 0,
+      concentration: '',
+    });
+    setShowNewModal(true);
+  };
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newProd.sku.trim() || !newProd.name.trim()) {
+      notify('err', 'Ingrese SKU y nombre del producto');
+      return;
+    }
+    setCreatingProduct(true);
+    try {
+      const res = await fetch('/api/catalog/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sku: newProd.sku.trim(),
+          name: newProd.name.trim(),
+          laboratoryId: Number(newProd.laboratoryId),
+          therapeuticActionId: Number(newProd.therapeuticActionId),
+          pharmaceuticalFormId: Number(newProd.pharmaceuticalFormId),
+          baseUnitId: Number(newProd.baseUnitId),
+          allowFraction: newProd.allowFraction,
+          taxTypeCode: newProd.taxTypeCode,
+          maxDiscountPct: Number(newProd.maxDiscountPct || 0),
+          incentivePerPack: Number(newProd.incentivePerPack || 0),
+          minStock: Number(newProd.minStock || 0),
+          shelfLocation: newProd.shelfLocation.trim(),
+          sanitaryRegistration: newProd.sanitaryRegistration.trim(),
+          isPsychotropic: newProd.isPsychotropic,
+          requiresPrescription: newProd.requiresPrescription,
+          presentations: [
+            {
+              unitId: Number(newProd.baseUnitId),
+              factorBase: 1,
+              priceInclIgv: Number(newProd.defaultPriceInclIgv || 0),
+              isDefaultSale: true,
+              barcode: newProd.defaultBarcode.trim() || null,
+            },
+          ],
+          ingredients:
+            Number(newProd.activeIngredientId) > 0
+              ? [
+                  {
+                    activeIngredientId: Number(newProd.activeIngredientId),
+                    concentration: newProd.concentration.trim() || 'Estándar',
+                  },
+                ]
+              : [],
+        }),
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) {
+        notify('err', data.message || 'No se pudo registrar el producto');
+        return;
+      }
+      notify('ok', `Producto ${newProd.sku.trim()} registrado correctamente`);
+      setShowNewModal(false);
+      broadcastDataChange();
+    } catch {
+      notify('err', 'Error de conexión al crear producto');
+    } finally {
+      setCreatingProduct(false);
+    }
+  };
 
   const [filterText, setFilterText] = useState<string>('');
   const [products, setProducts] = useState<Product[]>([]);
@@ -53,6 +165,245 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Abra múltiples fichas de productos en pestañas independientes o en pantalla dividida para comparar.
             </p>
+            {canWriteCatalog && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <Plus className="h-3.5 w-3.5" /> Nuevo Producto
+              </button>
+            )}
+            <Modal
+              open={showNewModal}
+              onClose={() => setShowNewModal(false)}
+              title="Registrar Nuevo Producto Farmacéutico"
+              maxWidth="max-w-2xl"
+            >
+              <form onSubmit={handleCreateProduct} className="space-y-3 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block font-semibold mb-1">SKU *</label>
+                    <input
+                      value={newProd.sku}
+                      onChange={(e) => setNewProd((p) => ({ ...p, sku: e.target.value }))}
+                      placeholder="PROD-0099"
+                      required
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block font-semibold mb-1">Nombre Comercial *</label>
+                    <input
+                      value={newProd.name}
+                      onChange={(e) => setNewProd((p) => ({ ...p, name: e.target.value }))}
+                      placeholder="Paracetamol 500mg Tab x 100"
+                      required
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="block font-semibold mb-1">Laboratorio</label>
+                    <select
+                      value={newProd.laboratoryId}
+                      onChange={(e) => setNewProd((p) => ({ ...p, laboratoryId: Number(e.target.value) }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    >
+                      {masters.laboratories.map((l: any) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Acción Terapéutica</label>
+                    <select
+                      value={newProd.therapeuticActionId}
+                      onChange={(e) => setNewProd((p) => ({ ...p, therapeuticActionId: Number(e.target.value) }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    >
+                      {masters.therapeuticActions.map((t: any) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Forma Farmacéutica</label>
+                    <select
+                      value={newProd.pharmaceuticalFormId}
+                      onChange={(e) => setNewProd((p) => ({ ...p, pharmaceuticalFormId: Number(e.target.value) }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    >
+                      {masters.pharmaceuticalForms.map((f: any) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <div>
+                    <label className="block font-semibold mb-1">Unidad Base</label>
+                    <select
+                      value={newProd.baseUnitId}
+                      onChange={(e) => setNewProd((p) => ({ ...p, baseUnitId: Number(e.target.value) }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    >
+                      {masters.units.map((u: any) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Tributación</label>
+                    <select
+                      value={newProd.taxTypeCode}
+                      onChange={(e) => setNewProd((p) => ({ ...p, taxTypeCode: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    >
+                      {(masters.taxTypes || [{ code: 'GRAVADO' }, { code: 'EXONERADO' }, { code: 'INAFECTO' }]).map((tx: any) => (
+                        <option key={tx.code} value={tx.code}>
+                          {tx.code}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">PVP Base (S/) *</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={newProd.defaultPriceInclIgv}
+                      onChange={(e) => setNewProd((p) => ({ ...p, defaultPriceInclIgv: e.target.value }))}
+                      required
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Código Barras</label>
+                    <input
+                      value={newProd.defaultBarcode}
+                      onChange={(e) => setNewProd((p) => ({ ...p, defaultBarcode: e.target.value }))}
+                      placeholder="775..."
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <div>
+                    <label className="block font-semibold mb-1">DCI / Principio Activo</label>
+                    <select
+                      value={newProd.activeIngredientId}
+                      onChange={(e) => setNewProd((p) => ({ ...p, activeIngredientId: Number(e.target.value) }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    >
+                      <option value={0}>-- Opcional --</option>
+                      {masters.activeIngredients.map((ai: any) => (
+                        <option key={ai.id} value={ai.id}>
+                          {ai.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Concentración</label>
+                    <input
+                      value={newProd.concentration}
+                      onChange={(e) => setNewProd((p) => ({ ...p, concentration: e.target.value }))}
+                      placeholder="500 mg"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Desc. Máx (%)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={newProd.maxDiscountPct}
+                      onChange={(e) => setNewProd((p) => ({ ...p, maxDiscountPct: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Stock Mínimo</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={newProd.minStock}
+                      onChange={(e) => setNewProd((p) => ({ ...p, minStock: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 items-center">
+                  <input
+                    value={newProd.shelfLocation}
+                    onChange={(e) => setNewProd((p) => ({ ...p, shelfLocation: e.target.value }))}
+                    placeholder="Ubicación Anaquel (ej. A-03)"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                  />
+                  <input
+                    value={newProd.sanitaryRegistration}
+                    onChange={(e) => setNewProd((p) => ({ ...p, sanitaryRegistration: e.target.value }))}
+                    placeholder="Reg. Sanitario DIGEMID"
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                  />
+                  <div className="flex items-center gap-3">
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newProd.allowFraction}
+                        onChange={(e) => setNewProd((p) => ({ ...p, allowFraction: e.target.checked }))}
+                      />
+                      Fraccionable
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newProd.isPsychotropic}
+                        onChange={(e) => setNewProd((p) => ({ ...p, isPsychotropic: e.target.checked }))}
+                      />
+                      Psicotrópico
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newProd.requiresPrescription}
+                        onChange={(e) => setNewProd((p) => ({ ...p, requiresPrescription: e.target.checked }))}
+                      />
+                      Receta
+                    </label>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewModal(false)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingProduct}
+                    className="rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    {creatingProduct ? 'Guardando...' : 'Guardar Producto'}
+                  </button>
+                </div>
+              </form>
+            </Modal>
           </div>
           <div className="relative w-72">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />

@@ -4,9 +4,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pe.farmacia.erp.common.BusinessException;
+import pe.farmacia.erp.common.MoneyAndTaxCalculator;
+import pe.farmacia.erp.common.SupervisorAuditService;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -14,9 +18,11 @@ import java.util.Map;
 public class CatalogService {
 
     private final JdbcClient jdbc;
+    private final SupervisorAuditService auditService;
 
-    public CatalogService(JdbcClient jdbc) {
+    public CatalogService(JdbcClient jdbc, SupervisorAuditService auditService) {
         this.jdbc = jdbc;
+        this.auditService = auditService;
     }
 
     public record PresentationDto(
@@ -65,11 +71,7 @@ public class CatalogService {
             List<LotSummaryDto> activeLots
     ) {}
 
-    public List<ProductSearchDto> searchProducts(String query, Long warehouseId) {
-        String q = (query == null || query.isBlank()) ? "%" : "%" + query.trim() + "%";
-        Long whId = (warehouseId == null) ? 1L : warehouseId;
-
-        String sql = """
+    private static final String PRODUCT_BASE_SELECT = """
             SELECT p.id, p.sku, p.name,
                    p.laboratory_id, COALESCE(l.short_name, l.name, 'S/L') AS laboratory_name,
                    p.therapeutic_action_id, COALESCE(ta.name, '') AS therapeutic_action_name,
@@ -102,6 +104,14 @@ public class CatalogService {
             LEFT JOIN laboratories l ON l.id = p.laboratory_id
             LEFT JOIN therapeutic_actions ta ON ta.id = p.therapeutic_action_id
             LEFT JOIN stock_balances sb ON sb.product_id = p.id AND sb.warehouse_id = :whId
+            """;
+
+    public List<ProductSearchDto> searchProducts(String query, Long warehouseId) {
+        String q = (query == null || query.isBlank()) ? "%" : "%" + query.trim() + "%";
+        Long whId = (warehouseId == null) ? 1L : warehouseId;
+        String exactQ = (query == null) ? "" : query.trim();
+
+        String sql = PRODUCT_BASE_SELECT + """
             WHERE p.is_active = TRUE
               AND (
                   p.name ILIKE :q
@@ -123,14 +133,68 @@ public class CatalogService {
             LIMIT 50
             """;
 
-        String exactQ = (query == null) ? "" : query.trim();
-
         List<Map<String, Object>> rows = jdbc.sql(sql)
                 .param("whId", whId)
                 .param("q", q)
                 .param("exactQ", exactQ)
                 .query()
                 .listOfRows();
+
+        return hydrateProductDtos(rows, whId);
+    }
+
+    public List<ProductSearchDto> findSubstitutes(Long productId, Long warehouseId) {
+        Long whId = (warehouseId == null) ? 1L : warehouseId;
+        String sql = """
+            SELECT DISTINCT p2.id
+            FROM product_active_ingredients pai1
+            JOIN product_active_ingredients pai2 ON pai2.active_ingredient_id = pai1.active_ingredient_id
+            JOIN products p2 ON p2.id = pai2.product_id
+            WHERE pai1.product_id = :productId
+              AND p2.id <> :productId
+              AND p2.is_active = TRUE
+              AND EXISTS (
+                  SELECT 1 FROM lot_stock ls
+                  JOIN lots l ON l.id = ls.lot_id
+                  WHERE ls.warehouse_id = :whId
+                    AND l.product_id = p2.id
+                    AND ls.stock_base > 0
+                    AND ls.status = 'ACTIVE'
+                    AND l.expiration_date >= CURRENT_DATE
+              )
+            """;
+        List<Long> subIds = jdbc.sql(sql)
+                .param("productId", productId)
+                .param("whId", whId)
+                .query(Long.class)
+                .list();
+        if (subIds.isEmpty()) {
+            return List.of();
+        }
+        String directSql = PRODUCT_BASE_SELECT + """
+            WHERE p.is_active = TRUE
+              AND p.id IN (:subIds)
+            ORDER BY COALESCE(sb.stock_base, 0) DESC, p.name ASC
+            """;
+        List<Map<String, Object>> rows = jdbc.sql(directSql)
+                .param("whId", whId)
+                .param("subIds", subIds)
+                .query()
+                .listOfRows();
+        return hydrateProductDtos(rows, whId);
+    }
+
+    private List<ProductSearchDto> hydrateProductDtos(List<Map<String, Object>> rows, Long whId) {
+        if (rows.isEmpty()) {
+            return List.of();
+        }
+        List<Long> productIds = rows.stream()
+                .map(r -> ((Number) r.get("id")).longValue())
+                .distinct()
+                .toList();
+
+        Map<Long, List<PresentationDto>> presentationsByProduct = findPresentationsBatch(productIds);
+        Map<Long, List<LotSummaryDto>> lotsByProduct = findActiveLotsBatch(productIds, whId);
 
         return rows.stream().map(r -> {
             Long productId = ((Number) r.get("id")).longValue();
@@ -156,98 +220,76 @@ public class CatalogService {
                     ((Number) r.get("stock_base")).intValue(),
                     (BigDecimal) r.get("avg_cost"),
                     (String) r.get("active_ingredients_summary"),
-                    findPresentations(productId),
-                    findActiveLots(productId, whId)
+                    presentationsByProduct.getOrDefault(productId, List.of()),
+                    lotsByProduct.getOrDefault(productId, List.of())
             );
         }).toList();
     }
 
-    public List<ProductSearchDto> findSubstitutes(Long productId, Long warehouseId) {
-        Long whId = (warehouseId == null) ? 1L : warehouseId;
+    private Map<Long, List<PresentationDto>> findPresentationsBatch(List<Long> productIds) {
         String sql = """
-            SELECT DISTINCT p2.id
-            FROM product_active_ingredients pai1
-            JOIN product_active_ingredients pai2 ON pai2.active_ingredient_id = pai1.active_ingredient_id
-            JOIN products p2 ON p2.id = pai2.product_id
-            LEFT JOIN stock_balances sb ON sb.product_id = p2.id AND sb.warehouse_id = :whId
-            WHERE pai1.product_id = :productId
-              AND p2.id <> :productId
-              AND p2.is_active = TRUE
-              AND EXISTS (
-                  SELECT 1 FROM lot_stock ls
-                  JOIN lots l ON l.id = ls.lot_id
-                  WHERE ls.warehouse_id = :whId
-                    AND l.product_id = p2.id
-                    AND ls.stock_base > 0
-                    AND ls.status = 'ACTIVE'
-                    AND l.expiration_date >= CURRENT_DATE
-              )
-            """;
-        List<Long> subIds = jdbc.sql(sql)
-                .param("productId", productId)
-                .param("whId", whId)
-                .query(Long.class)
-                .list();
-        if (subIds.isEmpty()) {
-            return List.of();
-        }
-        return searchProducts("", whId).stream()
-                .filter(p -> subIds.contains(p.id()))
-                .toList();
-    }
-
-    private List<PresentationDto> findPresentations(Long productId) {
-        String sql = """
-            SELECT pp.id, pp.unit_id, u.code AS unit_code, u.name AS unit_name,
+            SELECT pp.product_id, pp.id, pp.unit_id, u.code AS unit_code, u.name AS unit_name,
                    pp.factor_base, pp.price_incl_igv, pp.is_default_sale,
                    COALESCE((SELECT pb.barcode FROM product_barcodes pb WHERE pb.presentation_id = pp.id AND pb.is_active = TRUE LIMIT 1), '') AS barcode
             FROM product_presentations pp
             JOIN units_of_measure u ON u.id = pp.unit_id
-            WHERE pp.product_id = :productId AND pp.is_active = TRUE
-            ORDER BY pp.factor_base ASC
+            WHERE pp.product_id IN (:productIds) AND pp.is_active = TRUE
+            ORDER BY pp.product_id ASC, pp.factor_base ASC
             """;
-        return jdbc.sql(sql)
-                .param("productId", productId)
-                .query((rs, rowNum) -> new PresentationDto(
-                        rs.getLong("id"),
-                        rs.getLong("unit_id"),
-                        rs.getString("unit_code"),
-                        rs.getString("unit_name"),
-                        rs.getInt("factor_base"),
-                        rs.getBigDecimal("price_incl_igv"),
-                        rs.getBoolean("is_default_sale"),
-                        rs.getString("barcode")
-                )).list();
+        List<Map<String, Object>> rows = jdbc.sql(sql)
+                .param("productIds", productIds)
+                .query()
+                .listOfRows();
+        Map<Long, List<PresentationDto>> grouped = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            Long pId = ((Number) r.get("product_id")).longValue();
+            grouped.computeIfAbsent(pId, k -> new ArrayList<>()).add(new PresentationDto(
+                    ((Number) r.get("id")).longValue(),
+                    ((Number) r.get("unit_id")).longValue(),
+                    (String) r.get("unit_code"),
+                    (String) r.get("unit_name"),
+                    ((Number) r.get("factor_base")).intValue(),
+                    (BigDecimal) r.get("price_incl_igv"),
+                    (Boolean) r.get("is_default_sale"),
+                    (String) r.get("barcode")
+            ));
+        }
+        return grouped;
     }
 
-    private List<LotSummaryDto> findActiveLots(Long productId, Long warehouseId) {
+    private Map<Long, List<LotSummaryDto>> findActiveLotsBatch(List<Long> productIds, Long warehouseId) {
         String sql = """
-            SELECT l.id AS lot_id, l.lot_code, l.expiration_date, ls.stock_base,
+            SELECT l.product_id, l.id AS lot_id, l.lot_code, l.expiration_date, ls.stock_base,
                    (l.expiration_date - CURRENT_DATE) AS days_to_expire
             FROM lot_stock ls
             JOIN lots l ON l.id = ls.lot_id
             WHERE ls.warehouse_id = :whId
-              AND l.product_id = :productId
+              AND l.product_id IN (:productIds)
               AND ls.stock_base > 0
               AND ls.status = 'ACTIVE'
               AND l.expiration_date >= CURRENT_DATE
-            ORDER BY l.expiration_date ASC, ls.entry_date ASC, l.id ASC
+            ORDER BY l.product_id ASC, l.expiration_date ASC, ls.entry_date ASC, l.id ASC
             """;
-        return jdbc.sql(sql)
+        List<Map<String, Object>> rows = jdbc.sql(sql)
                 .param("whId", warehouseId)
-                .param("productId", productId)
-                .query((rs, rowNum) -> {
-                    long days = rs.getLong("days_to_expire");
-                    String sem = days < 0 ? "VENCIDO" : (days <= 30 ? "ROJO_30" : (days <= 90 ? "AMARILLO_90" : "VERDE"));
-                    return new LotSummaryDto(
-                            rs.getLong("lot_id"),
-                            rs.getString("lot_code"),
-                            rs.getDate("expiration_date").toLocalDate(),
-                            rs.getInt("stock_base"),
-                            days,
-                            sem
-                    );
-                }).list();
+                .param("productIds", productIds)
+                .query()
+                .listOfRows();
+        Map<Long, List<LotSummaryDto>> grouped = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            Long pId = ((Number) r.get("product_id")).longValue();
+            long days = ((Number) r.get("days_to_expire")).longValue();
+            String sem = days < 0 ? "VENCIDO" : (days <= 30 ? "ROJO_30" : (days <= 90 ? "AMARILLO_90" : "VERDE"));
+            grouped.computeIfAbsent(pId, k -> new ArrayList<>()).add(new LotSummaryDto(
+                    ((Number) r.get("lot_id")).longValue(),
+                    (String) r.get("lot_code"),
+                    ((java.sql.Date) r.get("expiration_date")).toLocalDate(),
+                    ((Number) r.get("stock_base")).intValue(),
+                    days,
+                    sem
+            ));
+        }
+        return grouped;
     }
 
     public Map<String, Object> getCatalogMasters() {
@@ -286,11 +328,36 @@ public class CatalogService {
             List<CreateIngredientReq> ingredients
     ) {}
 
+    public record UpdateProductRequest(
+            String name,
+            Long laboratoryId,
+            Long therapeuticActionId,
+            Long pharmaceuticalFormId,
+            Boolean allowFraction,
+            BigDecimal maxDiscountPct,
+            BigDecimal incentivePerPack,
+            Integer minStock,
+            String shelfLocation,
+            String sanitaryRegistration,
+            Boolean isPsychotropic,
+            Boolean requiresPrescription,
+            Boolean isActive
+    ) {}
+
     @Transactional
     public Long createProduct(CreateProductRequest req) {
+        return createProduct(req, 1L);
+    }
+
+    @Transactional
+    public Long createProduct(CreateProductRequest req, Long userId) {
         if (req.presentations() == null || req.presentations().isEmpty()) {
             throw new BusinessException("El producto debe tener al menos una presentacion de venta");
         }
+        if (req.sku() == null || req.sku().isBlank() || req.name() == null || req.name().isBlank()) {
+            throw new BusinessException("SKU y nombre del producto son obligatorios.");
+        }
+        Long effectiveUser = userId != null ? userId : 1L;
         Long productId = jdbc.sql("""
             INSERT INTO products (
                 sku, name, laboratory_id, therapeutic_action_id, pharmaceutical_form_id,
@@ -356,6 +423,157 @@ public class CatalogService {
             }
         }
 
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "PRODUCT_CREATED",
+                "products",
+                productId,
+                null,
+                Map.of("sku", req.sku().trim().toUpperCase(), "name", req.name().trim().toUpperCase())
+        );
+
         return productId;
+    }
+
+    @Transactional
+    public Map<String, Object> updateProduct(Long productId, UpdateProductRequest req, Long userId) {
+        Map<String, Object> prev = jdbc.sql("""
+            SELECT id, sku, name, allow_fraction, max_discount_pct, min_stock, is_active
+            FROM products WHERE id = :id FOR UPDATE
+            """)
+                .param("id", productId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Producto no encontrado: #" + productId));
+
+        String nextName = (req.name() != null && !req.name().isBlank())
+                ? req.name().trim().toUpperCase()
+                : String.valueOf(prev.get("name"));
+
+        jdbc.sql("""
+            UPDATE products
+            SET name = :name,
+                laboratory_id = COALESCE(:labId, laboratory_id),
+                therapeutic_action_id = COALESCE(:taId, therapeutic_action_id),
+                pharmaceutical_form_id = COALESCE(:pfId, pharmaceutical_form_id),
+                allow_fraction = COALESCE(:allowFraction, allow_fraction),
+                max_discount_pct = COALESCE(:maxDiscount, max_discount_pct),
+                incentive_per_pack = COALESCE(:incentive, incentive_per_pack),
+                min_stock = COALESCE(:minStock, min_stock),
+                shelf_location = COALESCE(:shelf, shelf_location),
+                sanitary_registration = COALESCE(:sanitary, sanitary_registration),
+                is_psychotropic = COALESCE(:psycho, is_psychotropic),
+                requires_prescription = COALESCE(:prescription, requires_prescription),
+                is_active = COALESCE(:active, is_active)
+            WHERE id = :id
+            """)
+                .param("name", nextName)
+                .param("labId", req.laboratoryId())
+                .param("taId", req.therapeuticActionId())
+                .param("pfId", req.pharmaceuticalFormId())
+                .param("allowFraction", req.allowFraction())
+                .param("maxDiscount", req.maxDiscountPct())
+                .param("incentive", req.incentivePerPack())
+                .param("minStock", req.minStock())
+                .param("shelf", req.shelfLocation())
+                .param("sanitary", req.sanitaryRegistration())
+                .param("psycho", req.isPsychotropic())
+                .param("prescription", req.requiresPrescription())
+                .param("active", req.isActive())
+                .param("id", productId)
+                .update();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "PRODUCT_UPDATED",
+                "products",
+                productId,
+                Map.of("name", prev.get("name"), "isActive", prev.get("is_active")),
+                Map.of("name", nextName, "isActive", req.isActive() != null ? req.isActive() : prev.get("is_active"))
+        );
+
+        return Map.of("id", productId, "status", "UPDATED");
+    }
+
+    @Transactional
+    public Map<String, Object> updatePresentationPrice(Long presentationId, BigDecimal newPriceInput, Long userId) {
+        if (newPriceInput == null || newPriceInput.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException("El nuevo precio de venta debe ser mayor o igual a 0.");
+        }
+        BigDecimal newPrice = newPriceInput.setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+        Long effectiveUser = userId != null ? userId : 1L;
+
+        Map<String, Object> pres = jdbc.sql("""
+            SELECT id, product_id, price_incl_igv
+            FROM product_presentations
+            WHERE id = :id
+            FOR UPDATE
+            """)
+                .param("id", presentationId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Presentación no encontrada: #" + presentationId));
+
+        Long productId = ((Number) pres.get("product_id")).longValue();
+        BigDecimal oldPrice = ((BigDecimal) pres.get("price_incl_igv"))
+                .setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+
+        jdbc.sql("UPDATE product_presentations SET price_incl_igv = :price WHERE id = :id")
+                .param("price", newPrice)
+                .param("id", presentationId)
+                .update();
+
+        jdbc.sql("""
+            INSERT INTO price_history (presentation_id, old_price, new_price, changed_by)
+            VALUES (:presId, :oldPrice, :newPrice, :userId)
+            """)
+                .param("presId", presentationId)
+                .param("oldPrice", oldPrice)
+                .param("newPrice", newPrice)
+                .param("userId", effectiveUser)
+                .update();
+
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "PRICE_CHANGE",
+                "product_presentations",
+                presentationId,
+                Map.of("productId", productId, "priceInclIgv", oldPrice),
+                Map.of("productId", productId, "priceInclIgv", newPrice)
+        );
+
+        return Map.of(
+                "presentationId", presentationId,
+                "productId", productId,
+                "oldPrice", oldPrice,
+                "newPrice", newPrice,
+                "status", "UPDATED"
+        );
+    }
+
+    public List<Map<String, Object>> getProductPriceHistory(Long productId) {
+        return jdbc.sql("""
+            SELECT ph.id, ph.presentation_id, uom.code AS unit_code, pp.factor_base,
+                   ph.old_price, ph.new_price, ph.changed_at,
+                   u.username AS changed_by_username, u.full_name AS changed_by_name
+            FROM price_history ph
+            JOIN product_presentations pp ON pp.id = ph.presentation_id
+            JOIN units_of_measure uom ON uom.id = pp.unit_id
+            JOIN users u ON u.id = ph.changed_by
+            WHERE pp.product_id = :prodId
+            ORDER BY ph.changed_at DESC, ph.id DESC
+            LIMIT 30
+            """)
+                .param("prodId", productId)
+                .query()
+                .listOfRows();
     }
 }

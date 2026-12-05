@@ -7,6 +7,12 @@ import {
   setStoredAuth,
 } from '../auth/authClient';
 import {
+  enqueueOfflineOperation,
+  flushOfflineQueue,
+  getOfflineQueue,
+  OfflineQueuedOp,
+} from '../offline/offlineQueue';
+import {
   applyAppearanceToDocument,
   DEFAULT_APPEARANCE,
   loadUserAppearance,
@@ -48,6 +54,10 @@ interface AppSharedContextValue {
   bannerMsg: BannerMessage | null;
   notify: (type: 'ok' | 'err', text: string) => void;
   clearBanner: () => void;
+  isOnline: boolean;
+  offlineQueueCount: number;
+  syncOfflineQueue: () => Promise<void>;
+  queueOfflineOp: (op: Omit<OfflineQueuedOp, 'createdAt' | 'retries'>) => void;
 }
 
 const AppSharedContext = createContext<AppSharedContextValue | null>(null);
@@ -78,6 +88,10 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
   const [activeOperator, setActiveOperator] = useState<string>('Sin sesión');
   const [dataVersion, setDataVersion] = useState<number>(0);
   const [bannerMsg, setBannerMsg] = useState<BannerMessage | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [offlineQueueCount, setOfflineQueueCount] = useState<number>(() => getOfflineQueue().length);
   const savePrefsTimerRef = useRef<number | null>(null);
 
   const isAuthenticated = Boolean(currentUser);
@@ -355,6 +369,41 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
     setBannerMsg(null);
   }, []);
 
+  const syncOfflineQueue = useCallback(async () => {
+    const res = await flushOfflineQueue();
+    setOfflineQueueCount(res.remaining);
+    if (res.synced > 0) {
+      broadcastDataChange();
+      notify('ok', `Sincronizadas ${res.synced} operación(es) pendientes offline.`);
+    } else if (res.failed > 0 && res.remaining === 0) {
+      notify('err', `${res.failed} operación(es) en cola fueron rechazadas por el servidor.`);
+    }
+  }, [broadcastDataChange, notify]);
+
+  const queueOfflineOp = useCallback(
+    (op: Omit<OfflineQueuedOp, 'createdAt' | 'retries'>) => {
+      const next = enqueueOfflineOperation(op);
+      setOfflineQueueCount(next.length);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      if (getOfflineQueue().length > 0) {
+        syncOfflineQueue();
+      }
+    };
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncOfflineQueue]);
+
   useEffect(() => {
     if (!bannerMsg) return;
     const timer = window.setTimeout(() => setBannerMsg(null), 5000);
@@ -391,6 +440,10 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
         bannerMsg,
         notify,
         clearBanner,
+        isOnline,
+        offlineQueueCount,
+        syncOfflineQueue,
+        queueOfflineOp,
       }}
     >
       {children}

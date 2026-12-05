@@ -8,6 +8,7 @@ import pe.farmacia.erp.common.MoneyAndTaxCalculator;
 import pe.farmacia.erp.common.SupervisorAuditService;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -99,6 +100,9 @@ public class WarehouseTransferService {
         String guideNum = (req.remissionGuideNumber() != null && !req.remissionGuideNumber().isBlank())
                 ? req.remissionGuideNumber().trim().toUpperCase()
                 : null;
+        if (requiresGre && guideNum == null) {
+            throw new BusinessException("Las transferencias entre distintas sedes requieren Número de Guía de Remisión (GRE).");
+        }
 
         Long transferId = jdbc.sql("""
             INSERT INTO warehouse_transfers (
@@ -146,7 +150,7 @@ public class WarehouseTransferService {
 
         for (TransferItemReq item : orderedItems) {
             Map<String, Object> lotRow = jdbc.sql("""
-                SELECT ls.stock_base, l.lot_code, l.product_id
+                SELECT ls.stock_base, ls.status, l.lot_code, l.product_id, l.expiration_date
                 FROM lot_stock ls
                 JOIN lots l ON l.id = ls.lot_id
                 WHERE ls.warehouse_id = :whId AND ls.lot_id = :lotId
@@ -162,6 +166,12 @@ public class WarehouseTransferService {
 
             if (((Number) lotRow.get("product_id")).longValue() != item.productId()) {
                 throw new BusinessException("El lote #" + item.lotId() + " no pertenece al producto seleccionado.");
+            }
+
+            String lotStatus = String.valueOf(lotRow.get("status"));
+            LocalDate expDate = ((java.sql.Date) lotRow.get("expiration_date")).toLocalDate();
+            if ("QUARANTINE".equals(lotStatus) || "EXPIRED".equals(lotStatus) || expDate.isBefore(LocalDate.now())) {
+                throw new BusinessException("No se puede transferir el lote " + lotRow.get("lot_code") + " porque está vencido o en cuarentena.");
             }
 
             int srcLotStock = ((Number) lotRow.get("stock_base")).intValue();
@@ -269,7 +279,7 @@ public class WarehouseTransferService {
         String docNum = "TRF-" + String.format("%06d", transferId);
 
         List<Map<String, Object>> items = jdbc.sql("""
-            SELECT wti.product_id, wti.lot_id, wti.quantity_base,
+            SELECT wti.product_id, wti.lot_id, wti.quantity_base, l.expiration_date,
                    COALESCE((
                        SELECT im.unit_cost FROM inventory_movements im
                        WHERE im.reference_table = 'warehouse_transfers'
@@ -280,6 +290,7 @@ public class WarehouseTransferService {
                        LIMIT 1
                    ), 0.0000) AS unit_cost
             FROM warehouse_transfer_items wti
+            JOIN lots l ON l.id = wti.lot_id
             WHERE wti.transfer_id = :tId
             ORDER BY wti.product_id ASC, wti.lot_id ASC
             """)
@@ -292,6 +303,7 @@ public class WarehouseTransferService {
             Long lotId = ((Number) it.get("lot_id")).longValue();
             int qtyBase = ((Number) it.get("quantity_base")).intValue();
             BigDecimal unitCost = (BigDecimal) it.get("unit_cost");
+            LocalDate expDate = ((java.sql.Date) it.get("expiration_date")).toLocalDate();
 
             Map<String, Object> tgtBal = inventoryService.lockOrCreateStockBalance(targetWhId, prodId);
             int tgtPrevStock = ((Number) tgtBal.get("stock_base")).intValue();
@@ -305,13 +317,14 @@ public class WarehouseTransferService {
             // Asegurar fila en lot_stock en destino ANTES de insertar en inventory_movements (FK compuesta)
             jdbc.sql("""
                 INSERT INTO lot_stock (warehouse_id, lot_id, stock_initial, stock_base, entry_date, unit_cost_entry, status)
-                VALUES (:whId, :lotId, :qty, 0, CURRENT_DATE, :cost, 'ACTIVE')
+                VALUES (:whId, :lotId, :qty, 0, CURRENT_DATE, :cost, CASE WHEN :expDate < CURRENT_DATE THEN 'EXPIRED' ELSE 'ACTIVE' END)
                 ON CONFLICT (warehouse_id, lot_id) DO NOTHING
                 """)
                     .param("whId", targetWhId)
                     .param("lotId", lotId)
                     .param("qty", qtyBase)
                     .param("cost", unitCost)
+                    .param("expDate", expDate)
                     .update();
 
             int curTgtLotStock = jdbc.sql("""
@@ -329,10 +342,15 @@ public class WarehouseTransferService {
                 UPDATE lot_stock
                 SET stock_base = :newStock,
                     stock_initial = CASE WHEN stock_initial < :newStock THEN :newStock ELSE stock_initial END,
-                    status = 'ACTIVE'
+                    status = CASE
+                        WHEN status = 'QUARANTINE' THEN 'QUARANTINE'
+                        WHEN :expDate < CURRENT_DATE THEN 'EXPIRED'
+                        ELSE 'ACTIVE'
+                    END
                 WHERE warehouse_id = :whId AND lot_id = :lotId
                 """)
                     .param("newStock", newTgtLotStock)
+                    .param("expDate", expDate)
                     .param("whId", targetWhId)
                     .param("lotId", lotId)
                     .update();
@@ -416,7 +434,7 @@ public class WarehouseTransferService {
         String docNum = "TRF-REV-" + String.format("%06d", transferId);
 
         List<Map<String, Object>> items = jdbc.sql("""
-            SELECT wti.product_id, wti.lot_id, wti.quantity_base,
+            SELECT wti.product_id, wti.lot_id, wti.quantity_base, l.expiration_date,
                    (
                        SELECT im.id FROM inventory_movements im
                        WHERE im.reference_table = 'warehouse_transfers'
@@ -436,6 +454,7 @@ public class WarehouseTransferService {
                        LIMIT 1
                    ), 0.0000) AS unit_cost
             FROM warehouse_transfer_items wti
+            JOIN lots l ON l.id = wti.lot_id
             WHERE wti.transfer_id = :tId
             ORDER BY wti.product_id ASC, wti.lot_id ASC
             """)
@@ -449,6 +468,7 @@ public class WarehouseTransferService {
             int qtyBase = ((Number) it.get("quantity_base")).intValue();
             Long origMovId = it.get("orig_mov_id") != null ? ((Number) it.get("orig_mov_id")).longValue() : null;
             BigDecimal unitCost = (BigDecimal) it.get("unit_cost");
+            LocalDate expDate = ((java.sql.Date) it.get("expiration_date")).toLocalDate();
 
             Map<String, Object> srcBal = inventoryService.lockOrCreateStockBalance(srcWhId, prodId);
             int curProdStock = ((Number) srcBal.get("stock_base")).intValue();
@@ -464,8 +484,18 @@ public class WarehouseTransferService {
             int newLotStock = curLotStock + qtyBase;
             int newProdStock = curProdStock + qtyBase;
 
-            jdbc.sql("UPDATE lot_stock SET stock_base = :s, status = 'ACTIVE' WHERE warehouse_id = :wh AND lot_id = :l")
+            jdbc.sql("""
+                UPDATE lot_stock
+                SET stock_base = :s,
+                    status = CASE
+                        WHEN status = 'QUARANTINE' THEN 'QUARANTINE'
+                        WHEN :expDate < CURRENT_DATE THEN 'EXPIRED'
+                        ELSE 'ACTIVE'
+                    END
+                WHERE warehouse_id = :wh AND lot_id = :l
+                """)
                     .param("s", newLotStock)
+                    .param("expDate", expDate)
                     .param("wh", srcWhId)
                     .param("l", lotId)
                     .update();

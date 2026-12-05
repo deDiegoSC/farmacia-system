@@ -7,10 +7,13 @@ import pe.farmacia.erp.common.BusinessException;
 import pe.farmacia.erp.common.SupervisorAuditService;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Persiste Tomas de Inventario Fisico (Conteo Ciego) y genera ajustes automaticos IN_08 / OUT_09
@@ -79,9 +82,13 @@ public class InventoryCountService {
         if (req.items() == null || req.items().isEmpty()) {
             throw new BusinessException("Debe ingresar al menos un conteo físico para aplicar la toma de inventario.");
         }
+        Set<String> seenPairs = new HashSet<>();
         for (CountItemReq it : req.items()) {
             if (it.productId() == null || it.lotId() == null || it.countedStockBase() == null || it.countedStockBase() < 0) {
                 throw new BusinessException("Cada ítem contado debe tener producto, lote y cantidad mayor o igual a 0.");
+            }
+            if (!seenPairs.add(it.productId() + ":" + it.lotId())) {
+                throw new BusinessException("El lote #" + it.lotId() + " está duplicado en la toma de inventario.");
             }
         }
 
@@ -126,7 +133,7 @@ public class InventoryCountService {
 
         for (CountItemReq item : orderedItems) {
             Map<String, Object> lotRow = jdbc.sql("""
-                SELECT ls.stock_base, l.lot_code, l.expiration_date
+                SELECT ls.stock_base, ls.status, l.product_id, l.lot_code, l.expiration_date
                 FROM lot_stock ls
                 JOIN lots l ON l.id = ls.lot_id
                 WHERE ls.warehouse_id = :whId AND ls.lot_id = :lotId
@@ -140,10 +147,16 @@ public class InventoryCountService {
                     .findFirst()
                     .orElseThrow(() -> new BusinessException("El lote #" + item.lotId() + " no existe en este almacén."));
 
+            if (((Number) lotRow.get("product_id")).longValue() != item.productId()) {
+                throw new BusinessException("El lote #" + item.lotId() + " no pertenece al producto #" + item.productId() + ".");
+            }
+
             int systemStock = ((Number) lotRow.get("stock_base")).intValue();
             int countedStock = item.countedStockBase();
             int diff = countedStock - systemStock;
             String lotCode = (String) lotRow.get("lot_code");
+            String lotStatus = String.valueOf(lotRow.get("status"));
+            LocalDate expDate = ((java.sql.Date) lotRow.get("expiration_date")).toLocalDate();
 
             // difference_base es GENERATED ALWAYS STORED: NO incluirla en el INSERT
             jdbc.sql("""
@@ -190,14 +203,19 @@ public class InventoryCountService {
                 int newLotStock = systemStock + diff;
                 int newProdStock = curProdStock + diff;
 
+                String nextStatus = "QUARANTINE".equals(lotStatus)
+                        ? "QUARANTINE"
+                        : (expDate.isBefore(LocalDate.now()) ? "EXPIRED" : "ACTIVE");
+
                 jdbc.sql("""
                     UPDATE lot_stock
                     SET stock_base = :newStock,
                         stock_initial = CASE WHEN stock_initial < :newStock THEN :newStock ELSE stock_initial END,
-                        status = 'ACTIVE'
+                        status = :st
                     WHERE warehouse_id = :whId AND lot_id = :lotId
                     """)
                         .param("newStock", newLotStock)
+                        .param("st", nextStatus)
                         .param("whId", req.warehouseId())
                         .param("lotId", item.lotId())
                         .update();
@@ -265,9 +283,15 @@ public class InventoryCountService {
                 int newLotStock = systemStock - absDiff;
                 int newProdStock = curProdStock - absDiff;
 
+                String nextOutStatus = newLotStock == 0
+                        ? "EXHAUSTED"
+                        : ("QUARANTINE".equals(lotStatus)
+                                ? "QUARANTINE"
+                                : (expDate.isBefore(LocalDate.now()) ? "EXPIRED" : "ACTIVE"));
+
                 jdbc.sql("UPDATE lot_stock SET stock_base = :newStock, status = :st WHERE warehouse_id = :whId AND lot_id = :lotId")
                         .param("newStock", newLotStock)
-                        .param("st", newLotStock == 0 ? "EXHAUSTED" : "ACTIVE")
+                        .param("st", nextOutStatus)
                         .param("whId", req.warehouseId())
                         .param("lotId", item.lotId())
                         .update();

@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api")
+@RequestMapping({"/api", "/api/v1"})
 public class ThirdPartyController {
 
     private final JdbcClient jdbc;
@@ -89,7 +89,7 @@ public class ThirdPartyController {
     }
 
     @GetMapping("/users")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAuthority('USERS_ADMIN')")
     public List<Map<String, Object>> listUsers() {
         return jdbc.sql("""
             SELECT u.id, u.username, u.full_name, u.dni, u.email, u.is_active,

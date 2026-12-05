@@ -114,7 +114,7 @@ function kindLabel(kind: string): string {
 }
 
 export default function SunatModule({ isVisible }: MdiModuleProps) {
-  const { dataVersion, broadcastDataChange, notify } = useAppShared();
+  const { currentUser, dataVersion, broadcastDataChange, notify } = useAppShared();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -228,7 +228,7 @@ export default function SunatModule({ isVisible }: MdiModuleProps) {
       const res = await fetch('/api/sunat/daily-summary', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: summaryDate, branchId: 1 }),
+        body: JSON.stringify({ date: summaryDate, branchId: currentUser?.branchId ?? 1 }),
       });
       const data = await res.json();
       if (!res.ok) {
