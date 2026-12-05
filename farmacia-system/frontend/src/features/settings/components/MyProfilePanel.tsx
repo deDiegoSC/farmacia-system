@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { KeyRound, Save, ShieldCheck, UserCog } from 'lucide-react';
+import { KeyRound, Loader2, Save, Search, ShieldCheck, UserCog } from 'lucide-react';
 import { useAppShared } from '../../../core/context/AppSharedContext';
+import { lookupDni } from '../../../core/utils/documentLookup';
 import { parseJsonSafe } from '../../../core/utils/uuid';
 
 export default function MyProfilePanel() {
   const { notify, refreshCurrentUser } = useAppShared();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [lookingUpDni, setLookingUpDni] = useState(false);
 
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
@@ -46,6 +48,24 @@ export default function MyProfilePanel() {
       mounted = false;
     };
   }, [notify]);
+
+  const handleLookupDni = async () => {
+    const clean = dni.trim();
+    if (!/^\d{8}$/.test(clean)) {
+      notify('err', 'Ingrese un DNI válido de 8 dígitos.');
+      return;
+    }
+    setLookingUpDni(true);
+    try {
+      const data = await lookupDni(clean);
+      if (data.fullName) setFullName(data.fullName);
+      notify('ok', `RENIEC: ${data.fullName}`);
+    } catch (err: any) {
+      notify('err', err?.message || 'No se pudo consultar el DNI.');
+    } finally {
+      setLookingUpDni(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,13 +196,26 @@ export default function MyProfilePanel() {
             <label htmlFor="profile-dni" className="block font-semibold mb-1">
               DNI / Documento
             </label>
-            <input
-              id="profile-dni"
-              maxLength={8}
-              value={dni}
-              onChange={(e) => setDni(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono"
-            />
+            <div className="flex gap-1.5">
+              <input
+                id="profile-dni"
+                maxLength={8}
+                placeholder="8 dígitos"
+                value={dni}
+                onChange={(e) => setDni(e.target.value.replace(/\D/g, ''))}
+                className="w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono"
+              />
+              <button
+                type="button"
+                onClick={handleLookupDni}
+                disabled={lookingUpDni || dni.trim().length !== 8}
+                title="Consultar datos en RENIEC"
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-brand-300 bg-brand-50 hover:bg-brand-100 text-brand-800 dark:bg-brand-950/60 dark:border-brand-700 dark:text-brand-200 px-2.5 py-1.5 font-bold disabled:opacity-40"
+              >
+                {lookingUpDni ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                <span>RENIEC</span>
+              </button>
+            </div>
           </div>
 
           <div>

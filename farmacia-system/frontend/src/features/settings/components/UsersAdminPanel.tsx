@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Edit3, Plus, Shield, Unlock } from 'lucide-react';
+import { Edit3, Loader2, Plus, Search, Shield, Unlock } from 'lucide-react';
 import { Modal, StatusBadge } from '../../../components/ui/DesignSystem';
 import { useAppShared } from '../../../core/context/AppSharedContext';
+import { lookupDni, suggestUsernameFromFullName } from '../../../core/utils/documentLookup';
 import { parseJsonSafe } from '../../../core/utils/uuid';
 
 export default function UsersAdminPanel() {
@@ -11,6 +12,7 @@ export default function UsersAdminPanel() {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+  const [lookingUpDni, setLookingUpDni] = useState<boolean>(false);
 
   const [form, setForm] = useState({
     username: '',
@@ -81,6 +83,31 @@ export default function UsersAdminPanel() {
         ? prev.selectedRoles.filter((r) => r !== code)
         : [...prev.selectedRoles, code],
     }));
+  };
+
+  const handleLookupDni = async () => {
+    const clean = form.dni.trim();
+    if (!/^\d{8}$/.test(clean)) {
+      notify('err', 'Ingrese un DNI válido de 8 dígitos para consultar en RENIEC.');
+      return;
+    }
+    setLookingUpDni(true);
+    try {
+      const data = await lookupDni(clean);
+      setForm((prev) => ({
+        ...prev,
+        fullName: data.fullName || prev.fullName,
+        username:
+          !editing && !prev.username.trim() && data.fullName
+            ? suggestUsernameFromFullName(data.fullName)
+            : prev.username,
+      }));
+      notify('ok', `RENIEC: ${data.fullName}`);
+    } catch (err: any) {
+      notify('err', err?.message || 'No se pudo consultar el DNI en RENIEC.');
+    } finally {
+      setLookingUpDni(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -219,12 +246,25 @@ export default function UsersAdminPanel() {
             </div>
             <div>
               <label className="block font-semibold mb-1">DNI</label>
-              <input
-                value={form.dni}
-                maxLength={8}
-                onChange={(e) => setForm((f) => ({ ...f, dni: e.target.value }))}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
-              />
+              <div className="flex gap-1">
+                <input
+                  value={form.dni}
+                  maxLength={8}
+                  placeholder="8 dígitos"
+                  onChange={(e) => setForm((f) => ({ ...f, dni: e.target.value.replace(/\D/g, '') }))}
+                  className="w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleLookupDni}
+                  disabled={lookingUpDni || form.dni.trim().length !== 8}
+                  title="Autocompletar nombre desde RENIEC"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-brand-300 bg-brand-50 hover:bg-brand-100 text-brand-800 dark:bg-brand-950/60 dark:border-brand-700 dark:text-brand-200 px-2.5 py-1.5 font-bold disabled:opacity-40"
+                >
+                  {lookingUpDni ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  <span>RENIEC</span>
+                </button>
+              </div>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2">

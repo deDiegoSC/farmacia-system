@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Edit3, Plus, Truck } from 'lucide-react';
+import { Edit3, Loader2, Plus, Search, Truck } from 'lucide-react';
 import { Modal, StatusBadge } from '../../../components/ui/DesignSystem';
 import { useAppShared } from '../../../core/context/AppSharedContext';
+import { lookupRuc } from '../../../core/utils/documentLookup';
 import { parseJsonSafe } from '../../../core/utils/uuid';
 
 export default function SuppliersAdminPanel() {
@@ -10,6 +11,7 @@ export default function SuppliersAdminPanel() {
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [saving, setSaving] = useState<boolean>(false);
+  const [lookingUpRuc, setLookingUpRuc] = useState<boolean>(false);
   const [form, setForm] = useState({
     ruc: '',
     businessName: '',
@@ -62,6 +64,29 @@ export default function SuppliersAdminPanel() {
       isActive: Boolean(s.is_active),
     });
     setModalOpen(true);
+  };
+
+  const handleLookupRuc = async () => {
+    const clean = form.ruc.trim();
+    if (!/^\d{11}$/.test(clean)) {
+      notify('err', 'Ingrese un RUC válido de 11 dígitos para consultar.');
+      return;
+    }
+    setLookingUpRuc(true);
+    try {
+      const data = await lookupRuc(clean);
+      setForm((f) => ({
+        ...f,
+        businessName: data.businessName || f.businessName,
+        address: data.address || f.address,
+      }));
+      const cond = [data.status, data.condition].filter(Boolean).join(' / ');
+      notify('ok', `SUNAT: ${data.businessName}${cond ? ` (${cond})` : ''}`);
+    } catch (err: any) {
+      notify('err', err?.message || 'No se pudo consultar el RUC.');
+    } finally {
+      setLookingUpRuc(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -175,15 +200,28 @@ export default function SuppliersAdminPanel() {
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="block font-semibold mb-1">RUC (11 dígitos) *</label>
-              <input
-                value={form.ruc}
-                disabled={Boolean(editing)}
-                onChange={(e) => setForm((f) => ({ ...f, ruc: e.target.value }))}
-                required
-                maxLength={11}
-                placeholder="20100000001"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono disabled:opacity-60"
-              />
+              <div className="flex gap-1">
+                <input
+                  value={form.ruc}
+                  disabled={Boolean(editing)}
+                  onChange={(e) => setForm((f) => ({ ...f, ruc: e.target.value.replace(/\D/g, '') }))}
+                  required
+                  maxLength={11}
+                  placeholder="20100000001"
+                  className="w-full min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-mono disabled:opacity-60"
+                />
+                {!editing && (
+                  <button
+                    type="button"
+                    onClick={handleLookupRuc}
+                    disabled={lookingUpRuc || form.ruc.trim().length !== 11}
+                    title="Consultar razón social y dirección en SUNAT"
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-brand-300 bg-brand-50 hover:bg-brand-100 text-brand-800 dark:bg-brand-950/60 dark:border-brand-700 dark:text-brand-200 px-2 py-1.5 font-bold disabled:opacity-40"
+                  >
+                    {lookingUpRuc ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="col-span-2">
               <label className="block font-semibold mb-1">Razón Social *</label>

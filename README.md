@@ -48,6 +48,7 @@ La aplicación **no contiene contraseñas ni llaves JWT por defecto**: en `prod`
 | `BOOTSTRAP_ADMIN_USERNAME` | Opcional | Usuario inicial si la tabla `users` está vacía (por defecto `admin`) |
 | `BOOTSTRAP_ADMIN_PASSWORD` | Solo 1er arranque | Contraseña inicial (`>= 12` caracteres en `prod`). Se hashea con Argon2id solo si hay `0` usuarios y puede retirarse luego |
 | `BOOTSTRAP_ADMIN_PIN` | Opcional | PIN inicial de supervisor Q.F. (solo en el primer arranque cuando hay `0` usuarios) |
+| `PERU_API_PROVIDER` / `PERU_API_TOKEN` | Opcional | Token para consulta automática RENIEC/SUNAT (`apis_net_pe` o `decolecta`) al crear usuarios, proveedores o clientes |
 | `TEST_DB_PASSWORD` | `test` | Contraseña de PostgreSQL de pruebas (puerto `5433`, BD `farmacia_erp_test`) |
 | `TEST_JWT_SECRET` | `test` | Secreto JWT (`>= 32` bytes) usado al ejecutar `mvn test` |
 

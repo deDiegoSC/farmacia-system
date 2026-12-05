@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Banknote, Lock, Plus, Unlock } from 'lucide-react';
+import { Banknote, Loader2, Lock, Plus, Search, Unlock } from 'lucide-react';
 import { formatDatePE, formatPEN, Modal } from '../../components/ui/DesignSystem';
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import { lookupDni, lookupRuc } from '../../core/utils/documentLookup';
 import { parseJsonSafe } from '../../core/utils/uuid';
 
 export default function CustomersModule({ windowId }: MdiModuleProps) {
@@ -23,6 +24,29 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
   const [newCustDocNum, setNewCustDocNum] = useState<string>('');
   const [newCustName, setNewCustName] = useState<string>('');
   const [newCustCredit, setNewCustCredit] = useState<string>('0');
+  const [lookingUpCustDoc, setLookingUpCustDoc] = useState<boolean>(false);
+
+  const handleLookupCustomerDoc = async () => {
+    const clean = newCustDocNum.trim();
+    setLookingUpCustDoc(true);
+    try {
+      if (newCustDocType === '1' && /^\d{8}$/.test(clean)) {
+        const res = await lookupDni(clean);
+        if (res.fullName) setNewCustName(res.fullName);
+        notify('ok', `RENIEC: ${res.fullName}`);
+      } else if (newCustDocType === '6' && /^\d{11}$/.test(clean)) {
+        const res = await lookupRuc(clean);
+        if (res.businessName) setNewCustName(res.businessName);
+        notify('ok', `SUNAT: ${res.businessName}`);
+      } else {
+        notify('err', 'Use DNI de 8 dígitos o RUC de 11 dígitos para consultar.');
+      }
+    } catch (err: any) {
+      notify('err', err?.message || 'No se pudo consultar el documento.');
+    } finally {
+      setLookingUpCustDoc(false);
+    }
+  };
 
   const [cashSessionInfo, setCashSessionInfo] = useState<any>({
     hasOpenSession: false,
@@ -247,14 +271,35 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
                 <label className="text-slate-600 dark:text-slate-400 font-semibold block mb-1">
                   N° Documento
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={newCustDocNum}
-                  onChange={(e) => setNewCustDocNum(e.target.value)}
-                  placeholder="8 o 11 dígitos"
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-mono"
-                />
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    required
+                    value={newCustDocNum}
+                    onChange={(e) => setNewCustDocNum(e.target.value)}
+                    placeholder="8 o 11 dígitos"
+                    className="w-full min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 font-mono"
+                  />
+                  {(newCustDocType === '1' || newCustDocType === '6') && (
+                    <button
+                      type="button"
+                      onClick={handleLookupCustomerDoc}
+                      disabled={
+                        lookingUpCustDoc ||
+                        (newCustDocType === '1' && newCustDocNum.trim().length !== 8) ||
+                        (newCustDocType === '6' && newCustDocNum.trim().length !== 11)
+                      }
+                      title={newCustDocType === '1' ? 'Consultar DNI en RENIEC' : 'Consultar RUC en SUNAT'}
+                      className="shrink-0 inline-flex items-center px-2 py-1.5 rounded-lg border border-brand-300 bg-brand-50 hover:bg-brand-100 text-brand-800 dark:bg-brand-950/60 dark:border-brand-700 dark:text-brand-200 font-bold disabled:opacity-40"
+                    >
+                      {lookingUpCustDoc ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Search className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="col-span-5">
                 <label className="text-slate-600 dark:text-slate-400 font-semibold block mb-1">

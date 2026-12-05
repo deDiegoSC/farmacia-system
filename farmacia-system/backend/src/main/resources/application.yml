@@ -33,6 +33,11 @@ app:
     admin-username: ${BOOTSTRAP_ADMIN_USERNAME:admin}
     admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
     admin-pin: ${BOOTSTRAP_ADMIN_PIN:}
+  lookup:
+    provider: ${PERU_API_PROVIDER:apis_net_pe}
+    token: ${PERU_API_TOKEN:}
+    dni-url: ${PERU_API_DNI_URL:}
+    ruc-url: ${PERU_API_RUC_URL:}
 
 sunat:
   worker:
