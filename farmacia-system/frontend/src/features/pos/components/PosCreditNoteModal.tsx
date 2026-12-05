@@ -78,7 +78,7 @@ export default function PosCreditNoteModal({
             autoFocus
             value={supervisorPin}
             onChange={(e) => onSupervisorPinChange(e.target.value)}
-            placeholder="PIN (Demo: 1234)"
+            placeholder="PIN de supervisor"
             className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono"
           />
         </div>

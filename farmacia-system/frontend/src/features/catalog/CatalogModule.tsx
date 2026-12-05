@@ -211,7 +211,7 @@ export default function CatalogModule({ windowId, params }: MdiModuleProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Maestro de Productos (Normalizado 3FN: Presentaciones Múltiples, DCI y COSP)
+              Catálogo de Productos
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Abra múltiples fichas de productos en pestañas independientes o en pantalla dividida para comparar.

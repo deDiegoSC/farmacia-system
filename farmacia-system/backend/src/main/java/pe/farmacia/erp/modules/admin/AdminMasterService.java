@@ -25,6 +25,114 @@ public class AdminMasterService {
         this.auditService = auditService;
     }
 
+    // ==================== DATOS DE LA EMPRESA / SEDE ====================
+
+    public Map<String, Object> getBranch(Long branchId) {
+        Long bId = branchId != null ? branchId : 1L;
+        return jdbc.sql("""
+            SELECT id, code, name, TRIM(ruc) AS ruc, address, TRIM(ubigeo) AS ubigeo,
+                   phone, TRIM(sunat_establishment_code) AS sunat_establishment_code, is_active
+            FROM branches
+            WHERE id = :id
+            """)
+                .param("id", bId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Sede / empresa no encontrada: #" + bId));
+    }
+
+    @Transactional
+    public Map<String, Object> updateBranch(
+            Long branchId,
+            String name,
+            String ruc,
+            String address,
+            String ubigeo,
+            String phone,
+            String sunatEstablishmentCode,
+            Long adminId
+    ) {
+        Long bId = branchId != null ? branchId : 1L;
+        Map<String, Object> cur = jdbc.sql("""
+            SELECT id, name, TRIM(ruc) AS ruc, address, TRIM(ubigeo) AS ubigeo,
+                   phone, TRIM(sunat_establishment_code) AS sunat_establishment_code
+            FROM branches
+            WHERE id = :id
+            FOR UPDATE
+            """)
+                .param("id", bId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Sede / empresa no encontrada: #" + bId));
+
+        if (name == null || name.isBlank()) {
+            throw new BusinessException("El nombre o razón social de la empresa es obligatorio.");
+        }
+        String cleanName = name.trim().toUpperCase();
+
+        String cleanRuc = ruc != null ? ruc.trim() : "";
+        if (!cleanRuc.matches("\\d{11}")) {
+            throw new BusinessException("El RUC de la empresa debe tener exactamente 11 dígitos numéricos.");
+        }
+
+        String cleanUbigeo = blankToNull(ubigeo);
+        if (cleanUbigeo != null && !cleanUbigeo.matches("\\d{6}")) {
+            throw new BusinessException("El código de Ubigeo debe tener exactamente 6 dígitos numéricos.");
+        }
+
+        String cleanEstCode = blankToNull(sunatEstablishmentCode);
+        if (cleanEstCode == null) {
+            cleanEstCode = "0000";
+        } else if (!cleanEstCode.matches("\\d{4}")) {
+            throw new BusinessException("El código de establecimiento SUNAT debe tener exactamente 4 dígitos.");
+        }
+
+        String cleanAddress = blankToNull(address);
+        String cleanPhone = blankToNull(phone);
+
+        jdbc.sql("""
+            UPDATE branches
+            SET name = :name,
+                ruc = :ruc,
+                address = :address,
+                ubigeo = :ubigeo,
+                phone = :phone,
+                sunat_establishment_code = :estCode
+            WHERE id = :id
+            """)
+                .param("name", cleanName)
+                .param("ruc", cleanRuc)
+                .param("address", cleanAddress)
+                .param("ubigeo", cleanUbigeo)
+                .param("phone", cleanPhone)
+                .param("estCode", cleanEstCode)
+                .param("id", bId)
+                .update();
+
+        auditService.recordAudit(
+                adminId,
+                adminId,
+                "BRANCH_UPDATED",
+                "branches",
+                bId,
+                Map.of(
+                        "name", String.valueOf(cur.get("name")),
+                        "ruc", String.valueOf(cur.get("ruc"))
+                ),
+                Map.of(
+                        "name", cleanName,
+                        "ruc", cleanRuc,
+                        "sunatEstablishmentCode", cleanEstCode
+                )
+        );
+
+        return Map.of("id", bId, "name", cleanName, "ruc", cleanRuc, "status", "UPDATED");
+    }
+
     // ==================== PROVEEDORES ====================
 
     public List<Map<String, Object>> listSuppliers() {

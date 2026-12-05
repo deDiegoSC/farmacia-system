@@ -93,6 +93,25 @@ function docTitle(docType: string): string {
   }
 }
 
+function paymentMethodLabel(method?: string): string {
+  switch ((method || '').toUpperCase()) {
+    case 'CASH':
+      return 'EFECTIVO';
+    case 'YAPE':
+      return 'YAPE';
+    case 'PLIN':
+      return 'PLIN';
+    case 'CARD_POS':
+      return 'TARJETA';
+    case 'TRANSFER':
+      return 'TRANSFERENCIA';
+    case 'CREDIT':
+      return 'CRÉDITO';
+    default:
+      return method ? method.toUpperCase() : 'EFECTIVO';
+  }
+}
+
 function formatDateTimePE(iso: string | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -263,9 +282,9 @@ export default function ThermalTicket80mmModal({
                   <span>Fecha:</span>
                   <span className="tabular-nums">{formatDateTimePE(ticket.createdAt)}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span>Almacén:</span>
-                  <span>
+                <div className="flex justify-between gap-2">
+                  <span className="shrink-0">Almacén:</span>
+                  <span className="text-right">
                     {ticket.warehouse.code} · {ticket.warehouse.name}
                   </span>
                 </div>
@@ -362,20 +381,29 @@ export default function ThermalTicket80mmModal({
               {/* Pagos */}
               {ticket.payments && ticket.payments.length > 0 && (
                 <div className="text-[10px] space-y-0.5 border-b border-dashed border-slate-400 pb-2 mb-2 tabular-nums">
-                  {ticket.payments.map((p, idx) => (
-                    <div key={idx}>
-                      <div className="flex justify-between">
-                        <span>PAGO ({p.paymentMethod}):</span>
-                        <span>S/ {Number(p.amount).toFixed(2)}</span>
-                      </div>
-                      {p.cashReceived != null && (
-                        <div className="flex justify-between text-[9px] text-slate-700">
-                          <span>Recibido: S/ {Number(p.cashReceived).toFixed(2)}</span>
-                          <span>Vuelto: S/ {Number(p.cashChange ?? 0).toFixed(2)}</span>
+                  {ticket.payments.map((p, idx) => {
+                    const method = p.paymentMethod || (p as any).payment_method;
+                    const received = p.cashReceived ?? (p as any).cash_received;
+                    const change = p.cashChange ?? (p as any).cash_change;
+                    const ref = p.referenceCode ?? (p as any).reference_code;
+                    return (
+                      <div key={idx}>
+                        <div className="flex justify-between">
+                          <span>PAGO ({paymentMethodLabel(method)}):</span>
+                          <span>S/ {Number(p.amount).toFixed(2)}</span>
                         </div>
-                      )}
-                    </div>
-                  ))}
+                        {ref && (
+                          <div className="text-[9px] text-slate-700">Ref: {ref}</div>
+                        )}
+                        {received != null && (
+                          <div className="flex justify-between text-[9px] text-slate-700">
+                            <span>Recibido: S/ {Number(received).toFixed(2)}</span>
+                            <span>Vuelto: S/ {Number(change ?? 0).toFixed(2)}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 

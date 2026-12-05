@@ -17,10 +17,10 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
   const [adjLots, setAdjLots] = useState<any[]>([]);
   const [adjSelectedLotId, setAdjSelectedLotId] = useState<number | null>(null);
   const [adjLotCode, setAdjLotCode] = useState<string>('');
-  const [adjExpDate, setAdjExpDate] = useState<string>('2027-12-31');
-  const [adjQtyBase, setAdjQtyBase] = useState<number>(10);
-  const [adjUnitCost, setAdjUnitCost] = useState<string>('0.5000');
-  const [adjReason, setAdjReason] = useState<string>('Reajuste de inventario físico');
+  const [adjExpDate, setAdjExpDate] = useState<string>('');
+  const [adjQtyBase, setAdjQtyBase] = useState<string>('');
+  const [adjUnitCost, setAdjUnitCost] = useState<string>('');
+  const [adjReason, setAdjReason] = useState<string>('');
   const [adjSupervisorPin, setAdjSupervisorPin] = useState<string>('');
   const [hasEdits, setHasEdits] = useState<boolean>(false);
 
@@ -83,6 +83,19 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
 
   const handleSaveAdjustment = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedQty = Number(adjQtyBase);
+    if (!Number.isInteger(parsedQty) || parsedQty < 1) {
+      notify('err', 'Ingrese una cantidad entera mayor o igual a 1.');
+      return;
+    }
+    if (adjType !== 'OUT_09' && !adjExpDate) {
+      notify('err', 'Ingrese la fecha de vencimiento del lote.');
+      return;
+    }
+    if (!adjReason.trim()) {
+      notify('err', 'Ingrese el motivo del ajuste.');
+      return;
+    }
     const parsedCost = Number(adjUnitCost);
     try {
       const res = await fetch('/api/inventory/adjustments', {
@@ -91,7 +104,7 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
         body: JSON.stringify({
           warehouseId,
           adjustmentType: adjType,
-          reason: adjReason,
+          reason: adjReason.trim(),
           userId: currentUser?.id ?? 1,
           supervisorPin: adjSupervisorPin,
           items: [
@@ -100,7 +113,7 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
               lotId: adjType === 'OUT_09' ? adjSelectedLotId : null,
               lotCode: adjType === 'OUT_09' ? null : adjLotCode,
               expirationDate: adjExpDate,
-              quantityBase: adjQtyBase,
+              quantityBase: parsedQty,
               unitCost: Number.isFinite(parsedCost) && parsedCost >= 0 ? parsedCost : 0,
             },
           ],
@@ -110,6 +123,9 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
       if (res.ok) {
         notify('ok', `Movimiento ${adjType} grabado en Kardex y Lotes correctamente.`);
         setAdjLotCode('');
+        setAdjExpDate('');
+        setAdjQtyBase('');
+        setAdjReason('');
         setAdjSupervisorPin('');
         setHasEdits(false);
         broadcastDataChange();
@@ -122,8 +138,15 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
   };
 
   const selectedAdjLot = adjLots.find((l) => l.lot_id === adjSelectedLotId);
+  const parsedAdjQty = Number(adjQtyBase || 0);
   const exceedsAdjLotStock =
-    adjType === 'OUT_09' && (!selectedAdjLot || adjQtyBase > Number(selectedAdjLot.stock_base ?? 0));
+    adjType === 'OUT_09' && (!selectedAdjLot || parsedAdjQty > Number(selectedAdjLot.stock_base ?? 0));
+  const isMissingRequired =
+    !Number.isInteger(parsedAdjQty) ||
+    parsedAdjQty < 1 ||
+    !adjReason.trim() ||
+    (adjType !== 'OUT_09' && !adjExpDate) ||
+    (adjType === 'OUT_09' && !adjSupervisorPin.trim());
 
   return (
     <div className="h-full overflow-y-auto p-3">
@@ -133,14 +156,15 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
           className="lg:col-span-5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-3 text-xs shadow-sm"
         >
           <h2 className="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-700 pb-2">
-            Apertura de Inventario (37) y Reajustes de Almacén (08 / 09)
+            Inventario inicial y ajustes de almacén (37 / 08 / 09)
           </h2>
 
           <div>
-            <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+            <label htmlFor="inv-adj-type" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
               Tipo de Movimiento
             </label>
             <select
+              id="inv-adj-type"
               value={adjType}
               onChange={(e) => {
                 setAdjType(e.target.value as any);
@@ -155,10 +179,11 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
           </div>
 
           <div>
-            <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+            <label htmlFor="inv-adj-product" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
               Medicamento
             </label>
             <select
+              id="inv-adj-product"
               value={adjProductId}
               onChange={(e) => {
                 setAdjProductId(Number(e.target.value));
@@ -197,11 +222,13 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
           ) : (
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
-                  Fecha de Vencimiento
+                <label htmlFor="inv-exp-date" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                  Fecha de Vencimiento *
                 </label>
                 <input
+                  id="inv-exp-date"
                   type="date"
+                  required
                   value={adjExpDate}
                   onChange={(e) => {
                     setAdjExpDate(e.target.value);
@@ -211,11 +238,12 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
                 />
               </div>
               <div>
-                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                <label htmlFor="inv-lot-code" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
                   Lote (o vacío para SL-ddMMyy)
                 </label>
                 <div className="flex gap-1">
                   <input
+                    id="inv-lot-code"
                     type="text"
                     value={adjLotCode}
                     onChange={(e) => {
@@ -239,15 +267,18 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
 
           <div className={`grid ${adjType === 'OUT_09' ? 'grid-cols-2' : 'grid-cols-3'} gap-2`}>
             <div>
-              <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
-                Cantidad (en Unidad Base)
+              <label htmlFor="inv-qty-base" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                Cantidad (en Unidad Base) *
               </label>
               <input
+                id="inv-qty-base"
                 type="number"
                 min={1}
+                required
+                placeholder="Ej. 10"
                 value={adjQtyBase}
                 onChange={(e) => {
-                  setAdjQtyBase(Number(e.target.value));
+                  setAdjQtyBase(e.target.value);
                   setHasEdits(true);
                 }}
                 className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-right text-slate-900 dark:text-white font-bold tabular-nums"
@@ -255,13 +286,15 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
             </div>
             {adjType !== 'OUT_09' && (
               <div>
-                <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                <label htmlFor="inv-unit-cost" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
                   Costo Unit. (S/)
                 </label>
                 <input
+                  id="inv-unit-cost"
                   type="number"
                   min={0}
                   step="0.0001"
+                  placeholder="Ej. 0.5000"
                   value={adjUnitCost}
                   onChange={(e) => {
                     setAdjUnitCost(e.target.value);
@@ -272,12 +305,14 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
               </div>
             )}
             <div>
-              <label className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
-                Motivo Obligatorio
+              <label htmlFor="inv-reason" className="text-slate-700 dark:text-slate-300 font-semibold block mb-1">
+                Motivo Obligatorio *
               </label>
               <input
+                id="inv-reason"
                 type="text"
                 required
+                placeholder="Ej. Reajuste de inventario físico"
                 value={adjReason}
                 onChange={(e) => {
                   setAdjReason(e.target.value);
@@ -290,11 +325,12 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
 
           {adjType === 'OUT_09' && (
             <div>
-              <label className="text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 mb-1">
+              <label htmlFor="inv-sup-pin" className="text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 mb-1">
                 <Lock className="w-3.5 h-3.5 text-brand-600" />
                 PIN de Autorización Q.F. / Supervisor (Obligatorio para Ajuste a la Baja) *
               </label>
               <input
+                id="inv-sup-pin"
                 type="password"
                 required
                 value={adjSupervisorPin}
@@ -302,7 +338,7 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
                   setAdjSupervisorPin(e.target.value);
                   setHasEdits(true);
                 }}
-                placeholder="PIN de supervisor (Demo: 1234)"
+                placeholder="PIN de supervisor"
                 className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-1.5 text-slate-900 dark:text-white font-mono"
               />
             </div>
@@ -323,9 +359,9 @@ export default function InventoryModule({ windowId, params }: MdiModuleProps) {
 
           <button
             type="submit"
-            disabled={exceedsAdjLotStock}
+            disabled={exceedsAdjLotStock || isMissingRequired}
             className={`w-full py-2.5 rounded-lg font-bold shadow-sm transition-colors ${
-              exceedsAdjLotStock
+              exceedsAdjLotStock || isMissingRequired
                 ? 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400 cursor-not-allowed'
                 : 'bg-brand-600 hover:bg-brand-700 text-white'
             }`}

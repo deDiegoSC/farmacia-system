@@ -241,7 +241,7 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
     persistRemotePreferences(fresh);
     setBannerMsg({
       type: 'ok',
-      text: `Apariencia de @${currentUser.username} restablecida al estilo Burdeos Farmacia.`,
+      text: `Apariencia de @${currentUser.username} restablecida al estilo Verde Botica.`,
     });
   }, [currentUser, persistRemotePreferences]);
 
@@ -420,7 +420,7 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
   }, [syncOfflineQueue]);
 
   useEffect(() => {
-    if (!bannerMsg) return;
+    if (!bannerMsg || bannerMsg.type === 'err') return;
     const timer = window.setTimeout(() => setBannerMsg(null), 5000);
     return () => window.clearTimeout(timer);
   }, [bannerMsg]);

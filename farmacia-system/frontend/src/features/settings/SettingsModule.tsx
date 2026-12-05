@@ -23,13 +23,14 @@ import {
   THEME_PRESETS,
 } from '../../core/theme/userAppearance';
 import PharmaMastersPanel from '../catalog/PharmaMastersPanel';
+import CompanyBranchAdminPanel from './components/CompanyBranchAdminPanel';
 import MyProfilePanel from './components/MyProfilePanel';
 import RegistersSeriesAdminPanel from './components/RegistersSeriesAdminPanel';
 import SunatAdminPanel from './components/SunatAdminPanel';
 import SuppliersAdminPanel from './components/SuppliersAdminPanel';
 import UsersAdminPanel from './components/UsersAdminPanel';
 
-type SettingsTab = 'APPEARANCE' | 'PROFILE' | 'MASTERS' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS';
+type SettingsTab = 'APPEARANCE' | 'PROFILE' | 'MASTERS' | 'COMPANY' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS';
 
 const PATTERNS: Array<{ id: PatternId; name: string; desc: string; previewClass: string }> = [
   {
@@ -69,7 +70,7 @@ export default function SettingsModule({ params }: MdiModuleProps) {
     const req = String(params?.initialTab || '');
     if (req === 'PROFILE') return 'PROFILE';
     if (canManageMasters && req === 'MASTERS') return 'MASTERS';
-    if (isAdmin && (req === 'SUNAT' || req === 'SUPPLIERS' || req === 'REGISTERS' || req === 'USERS')) {
+    if (isAdmin && (req === 'COMPANY' || req === 'SUNAT' || req === 'SUPPLIERS' || req === 'REGISTERS' || req === 'USERS')) {
       return req;
     }
     return 'APPEARANCE';
@@ -81,7 +82,7 @@ export default function SettingsModule({ params }: MdiModuleProps) {
       setActiveTab(req);
     } else if (canManageMasters && req === 'MASTERS') {
       setActiveTab('MASTERS');
-    } else if (isAdmin && (req === 'SUNAT' || req === 'SUPPLIERS' || req === 'REGISTERS' || req === 'USERS')) {
+    } else if (isAdmin && (req === 'COMPANY' || req === 'SUNAT' || req === 'SUPPLIERS' || req === 'REGISTERS' || req === 'USERS')) {
       setActiveTab(req);
     }
   }, [params?.initialTab, params?._navTs, isAdmin, canManageMasters]);
@@ -165,6 +166,7 @@ export default function SettingsModule({ params }: MdiModuleProps) {
               { key: 'APPEARANCE', label: 'Apariencia y Preferencias', visible: true },
               { key: 'PROFILE', label: 'Mi Perfil y Contraseña', visible: true },
               { key: 'MASTERS', label: 'Maestros Farmacéuticos', visible: canManageMasters },
+              { key: 'COMPANY', label: 'Datos de la Empresa', visible: isAdmin },
               { key: 'SUNAT', label: 'Facturación SUNAT & Certificado', visible: isAdmin },
               { key: 'SUPPLIERS', label: 'Proveedores', visible: isAdmin },
               { key: 'REGISTERS', label: 'Cajas y Series', visible: isAdmin },
@@ -190,6 +192,7 @@ export default function SettingsModule({ params }: MdiModuleProps) {
 
         {activeTab === 'PROFILE' && <MyProfilePanel />}
         {canManageMasters && activeTab === 'MASTERS' && <PharmaMastersPanel />}
+        {isAdmin && activeTab === 'COMPANY' && <CompanyBranchAdminPanel />}
         {isAdmin && activeTab === 'SUNAT' && <SunatAdminPanel />}
         {isAdmin && activeTab === 'SUPPLIERS' && <SuppliersAdminPanel />}
         {isAdmin && activeTab === 'REGISTERS' && <RegistersSeriesAdminPanel />}

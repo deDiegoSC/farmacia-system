@@ -35,8 +35,8 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
 
   const [supplierId, setSupplierId] = useState<number>(1);
   const [docType, setDocType] = useState<string>('FACTURA');
-  const [series, setSeries] = useState<string>('F001');
-  const [number, setNumber] = useState<string>('000501');
+  const [series, setSeries] = useState<string>('');
+  const [number, setNumber] = useState<string>('');
   const [issueDate, setIssueDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
   const [currency, setCurrency] = useState<string>('PEN');
   const [exchangeRate, setExchangeRate] = useState<string>('1.000');
@@ -44,11 +44,11 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
 
   const [draftProductId, setDraftProductId] = useState<number>(0);
   const [draftPresentationId, setDraftPresentationId] = useState<number>(0);
-  const [draftLotCode, setDraftLotCode] = useState<string>('LOT-2026-A');
-  const [draftExpDate, setDraftExpDate] = useState<string>('2027-06-30');
-  const [draftQty, setDraftQty] = useState<string>('10');
+  const [draftLotCode, setDraftLotCode] = useState<string>('');
+  const [draftExpDate, setDraftExpDate] = useState<string>('');
+  const [draftQty, setDraftQty] = useState<string>('');
   const [draftBonus, setDraftBonus] = useState<string>('0');
-  const [draftUnitPrice, setDraftUnitPrice] = useState<string>('14.50');
+  const [draftUnitPrice, setDraftUnitPrice] = useState<string>('');
   const [draftDisc1, setDraftDisc1] = useState<string>('0');
   const [draftDisc2, setDraftDisc2] = useState<string>('0');
 
@@ -124,7 +124,7 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
     const price = Number(draftUnitPrice);
     const d1 = Number(draftDisc1 || 0);
     const d2 = Number(draftDisc2 || 0);
-    if (!draftLotCode.trim() || !draftExpDate || qty <= 0 || price < 0) {
+    if (!draftLotCode.trim() || !draftExpDate || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price < 0) {
       notify('err', 'Complete lote, vencimiento, cantidad positiva y precio válido');
       return;
     }
@@ -151,6 +151,10 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
 
   const handleRegisterPurchase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!series.trim() || !number.trim()) {
+      notify('err', 'Ingrese la serie y el número del comprobante de compra.');
+      return;
+    }
     if (items.length === 0) {
       notify('err', 'Agregue al menos un ítem a la compra');
       return;
@@ -340,16 +344,20 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
 
               <div className="grid grid-cols-4 gap-2 items-end">
                 <div>
-                  <label className="block font-semibold mb-1">Serie</label>
+                  <label className="block font-semibold mb-1">Serie *</label>
                   <input
+                    required
+                    placeholder="Ej. F001"
                     value={series}
                     onChange={(e) => setSeries(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">Número</label>
+                  <label className="block font-semibold mb-1">Número *</label>
                   <input
+                    required
+                    placeholder="Ej. 000501"
                     value={number}
                     onChange={(e) => setNumber(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1.5"
@@ -420,15 +428,16 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                 </div>
                 <div className="grid grid-cols-6 gap-1.5 items-end">
                   <div>
-                    <label className="block text-[10px] text-slate-500">Lote</label>
+                    <label className="block text-[10px] text-slate-500">Lote *</label>
                     <input
+                      placeholder="Ej. LOT-2026-A"
                       value={draftLotCode}
                       onChange={(e) => setDraftLotCode(e.target.value)}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500">Vencimiento</label>
+                    <label className="block text-[10px] text-slate-500">Vencimiento *</label>
                     <input
                       type="date"
                       value={draftExpDate}
@@ -437,10 +446,11 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500">Cant.</label>
+                    <label className="block text-[10px] text-slate-500">Cant. *</label>
                     <input
                       type="number"
                       min="1"
+                      placeholder="Ej. 10"
                       value={draftQty}
                       onChange={(e) => setDraftQty(e.target.value)}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"
@@ -457,11 +467,12 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500">P.Unit ({currency})</label>
+                    <label className="block text-[10px] text-slate-500">P.Unit ({currency}) *</label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
+                      placeholder="Ej. 14.50"
                       value={draftUnitPrice}
                       onChange={(e) => setDraftUnitPrice(e.target.value)}
                       className="w-full rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-1"

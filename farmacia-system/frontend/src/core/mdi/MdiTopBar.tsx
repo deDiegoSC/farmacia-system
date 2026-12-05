@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
   ChevronDown,
   Database,
@@ -114,8 +115,8 @@ export default function MdiTopBar() {
   }, [moreOpen, userMenuOpen]);
 
   const { visibleModules, overflowModules } = useMemo(() => {
-    const ITEM_EST_WIDTH = 94;
-    const MORE_BTN_WIDTH = 84;
+    const ITEM_EST_WIDTH = 102;
+    const MORE_BTN_WIDTH = 92;
     const totalNeeded = launcherModules.length * ITEM_EST_WIDTH;
     if (navWidth <= 0 || totalNeeded <= navWidth) {
       return { visibleModules: launcherModules, overflowModules: [] as typeof launcherModules };
@@ -133,7 +134,7 @@ export default function MdiTopBar() {
   const activeInOverflow = overflowModules.some((m) => m.id === activeWin?.moduleId);
 
   const openSettingsSection = (
-    initialTab: 'APPEARANCE' | 'PROFILE' | 'MASTERS' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS',
+    initialTab: 'APPEARANCE' | 'PROFILE' | 'MASTERS' | 'COMPANY' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS',
   ) => {
     setUserMenuOpen(false);
     openModule('settings', {
@@ -477,6 +478,15 @@ export default function MdiTopBar() {
                     <div className="px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
                       <Shield className="w-3 h-3" /> Administración Directa
                     </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openSettingsSection('COMPANY')}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-slate-700 dark:text-slate-200 hover:bg-[var(--surface-tint)] dark:hover:bg-slate-800 font-semibold"
+                    >
+                      <Building2 className="w-3.5 h-3.5 text-brand-600 shrink-0" />
+                      Datos de la Empresa
+                    </button>
                     <button
                       type="button"
                       role="menuitem"

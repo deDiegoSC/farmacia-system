@@ -97,6 +97,16 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   );
   const prevWarehouseIdRef = useRef<number>(warehouseId);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchSeqRef = useRef<number>(0);
+  const resultsQueryRef = useRef<string>('');
+  const pendingEnterRef = useRef<boolean>(false);
+  const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
+  const [clearedUndo, setClearedUndo] = useState<{
+    cart: CartItem[];
+    activeOrderId: number | null;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
 
   // Modal Obligatorio de Psicotropicos (DIGEMID)
   const [psychoModalOpen, setPsychoModalOpen] = useState<boolean>(false);
@@ -139,6 +149,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
 
   const loadProducts = useCallback(
     async (q: string) => {
+      const seq = ++searchSeqRef.current;
       setLoadingProducts(true);
       setErrorProducts(null);
       try {
@@ -147,12 +158,15 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         );
         if (!res.ok) throw new Error('No se pudo consultar el catálogo de productos.');
         const data: Product[] = await res.json();
+        if (seq !== searchSeqRef.current) return;
+        resultsQueryRef.current = q;
         setProducts(data);
         setHighlightedRow(0);
         if (!q.trim()) {
           saveCatalogSnapshot(warehouseId, data);
         }
       } catch (err: any) {
+        if (seq !== searchSeqRef.current) return;
         const cached = loadCatalogSnapshot(warehouseId);
         if (cached.length > 0) {
           const term = q.trim().toLowerCase();
@@ -164,6 +178,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                   p.activeIngredientsSummary?.toLowerCase().includes(term),
               )
             : cached;
+          resultsQueryRef.current = q;
           setProducts(filtered);
           setHighlightedRow(0);
           setErrorProducts(null);
@@ -171,7 +186,9 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
           setErrorProducts(err?.message || 'Error de conexión con el servidor.');
         }
       } finally {
-        setLoadingProducts(false);
+        if (seq === searchSeqRef.current) {
+          setLoadingProducts(false);
+        }
       }
     },
     [warehouseId],
@@ -357,23 +374,29 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   const updateCartItemQty = async (idx: number, nextQty: number) => {
     const item = cart[idx];
     if (!item) return;
-    const q = Math.max(1, nextQty);
+    const q = Math.max(1, Math.floor(nextQty));
     const totalBase = q * item.presentation.factorBase;
-    const res = await fetch(
-      `/api/inventory/fefo-preview?warehouseId=${warehouseId}&productId=${item.product.id}&quantityBase=${totalBase}`,
-    );
-    if (res.ok) {
-      const fefo = await res.json();
-      if (!fefo.sufficient) {
-        notify(
-          'err',
-          `Stock insuficiente en ${item.product.name}: quedan ${fefo.availableTotalBase} ${item.product.baseUnitCode}`,
-        );
-        return;
+    try {
+      const res = await fetch(
+        `/api/inventory/fefo-preview?warehouseId=${warehouseId}&productId=${item.product.id}&quantityBase=${totalBase}`,
+      );
+      if (res.ok) {
+        const fefo = await res.json();
+        if (!fefo.sufficient) {
+          notify(
+            'err',
+            `Stock insuficiente en ${item.product.name}: quedan ${fefo.availableTotalBase} ${item.product.baseUnitCode}`,
+          );
+          return;
+        }
+        const next = [...cart];
+        next[idx] = { ...item, quantityDisplay: q, fefoSummary: fefo.summaryText };
+        setCart(next);
+      } else {
+        notify('err', 'No se pudo validar el stock disponible.');
       }
-      const next = [...cart];
-      next[idx] = { ...item, quantityDisplay: q, fefoSummary: fefo.summaryText };
-      setCart(next);
+    } catch {
+      notify('err', 'Error de conexión al validar el stock disponible.');
     }
   };
 
@@ -712,7 +735,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         setDiscountPinModalOpen(false);
         setDiscountSupervisorPin('');
         setCheckoutIdempotencyKey(generateIdempotencyKey());
-        notify('ok', 'Sin conexión: Venta encolada con Idempotency-Key para sincronización automática.');
+        notify('ok', 'Sin conexión: la venta quedó guardada y se enviará automáticamente al volver la red.');
       } else {
         notify('err', 'Error de conexión con el servidor al cobrar. Puede reintentar sin duplicar la venta.');
       }
@@ -758,7 +781,12 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   // Atajos de teclado exclusivos de la ventana POS activa
   useEffect(() => {
     if (!isActive) return;
-    const anyModalOpen = psychoModalOpen || historyModalOpen || ncModalSale !== null || ticketSaleId !== null;
+    const anyModalOpen =
+      psychoModalOpen ||
+      historyModalOpen ||
+      ncModalSale !== null ||
+      ticketSaleId !== null ||
+      discountPinModalOpen;
     const handler = (e: KeyboardEvent) => {
       if (anyModalOpen) return;
       if (e.key === 'F2') {
@@ -818,7 +846,44 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   ) / 100;
   const mixedRemaining = Math.round((cartTotal - mixedSum) * 100) / 100;
 
+  useEffect(() => {
+    if (!pendingEnterRef.current) return;
+    if (resultsQueryRef.current !== searchQuery) return;
+    pendingEnterRef.current = false;
+    if (filteredProducts.length === 1) {
+      addToCart(filteredProducts[0]);
+    } else if (filteredProducts.length > 0 && filteredProducts[highlightedRow]) {
+      addToCart(filteredProducts[highlightedRow]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products, searchQuery]);
+
+  useEffect(() => {
+    rowRefs.current[highlightedRow]?.scrollIntoView({ block: 'nearest' });
+  }, [highlightedRow]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) {
+        window.clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (resultsQueryRef.current !== searchQuery) {
+        pendingEnterRef.current = true;
+        return;
+      }
+      pendingEnterRef.current = false;
+      const targetProd = filteredProducts[highlightedRow];
+      if (targetProd) {
+        addToCart(targetProd);
+      }
+      return;
+    }
     if (filteredProducts.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -826,12 +891,6 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setHighlightedRow((prev) => (prev - 1 + filteredProducts.length) % filteredProducts.length);
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      const targetProd = filteredProducts[highlightedRow];
-      if (targetProd) {
-        addToCart(targetProd);
-      }
     }
   };
 
@@ -955,7 +1014,22 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
             </div>
 
             {leftView === 'CATALOG' && (
-              <div className="hidden xl:flex items-center gap-1 text-[11px]">
+              <>
+                <select
+                  aria-label="Filtrar catálogo"
+                  value={catalogFilter}
+                  onChange={(e) => {
+                    setCatalogFilter(e.target.value as any);
+                    setHighlightedRow(0);
+                  }}
+                  className="xl:hidden rounded-lg border border-[var(--surface-border)] bg-white dark:bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  <option value="ALL">Todos</option>
+                  <option value="EXPIRING_30">Por vencer (≤30d)</option>
+                  <option value="LOW_STOCK">Stock bajo</option>
+                  <option value="PSYCHOTROPIC">Psicotrópicos ({psychoCount})</option>
+                </select>
+                <div className="hidden xl:flex items-center gap-1 text-[11px]">
                 {(
                   [
                     { key: 'ALL', label: 'Todos' },
@@ -980,7 +1054,8 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                     {f.label}
                   </button>
                 ))}
-              </div>
+                </div>
+              </>
             )}
 
             {/* Conmutador limpio de 3 vistas */}
@@ -1070,6 +1145,9 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                           return (
                             <tr
                               key={p.id}
+                              ref={(el) => {
+                                rowRefs.current[idx] = el;
+                              }}
                               onClick={() => setHighlightedRow(idx)}
                               className={`transition-colors duration-75 ${
                                 isSelected
@@ -1124,7 +1202,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                                     isOut
                                       ? 'text-red-700 dark:text-red-400'
                                       : isLow
-                                        ? 'text-red-600 dark:text-amber-300'
+                                        ? 'text-amber-700 dark:text-amber-300'
                                         : 'text-slate-800 dark:text-slate-200'
                                   }`}
                                 >
@@ -1446,7 +1524,14 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                   <button
                     type="button"
                     onClick={() => {
+                      const snapshot = { cart: [...cart], activeOrderId };
+                      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+                      setClearedUndo(snapshot);
+                      undoTimerRef.current = window.setTimeout(() => {
+                        setClearedUndo(null);
+                      }, 8000);
                       setCart([]);
+                      setQtyDrafts({});
                       setActiveOrderId(null);
                       setCashTendered('');
                       setCheckoutIdempotencyKey(generateIdempotencyKey());
@@ -1459,6 +1544,24 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                 )}
               </div>
             </div>
+
+            {clearedUndo && (
+              <div className="shrink-0 flex items-center justify-between gap-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-1.5 text-xs text-amber-900 dark:text-amber-200">
+                <span>Se vació el carrito ({clearedUndo.cart.length} ítem(s)).</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+                    setCart(clearedUndo.cart);
+                    setActiveOrderId(clearedUndo.activeOrderId);
+                    setClearedUndo(null);
+                  }}
+                  className="px-2 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                >
+                  Deshacer
+                </button>
+              </div>
+            )}
 
             {/* Selector de Cliente */}
             <div className="shrink-0 space-y-1">
@@ -1495,11 +1598,26 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                 </div>
               ) : (
                 cart.map((item, idx) => {
+                  const itemKey = `${item.product.id}-${item.presentation.id}${item.prescriptionCode ? `-${item.prescriptionCode}` : ''}`;
                   const lineSubtotal =
                     item.presentation.priceInclIgv * item.quantityDisplay - item.discountAmount;
+                  const qtyDisplayStr = qtyDrafts[itemKey] ?? String(item.quantityDisplay);
+                  const commitQtyDraft = () => {
+                    const raw = qtyDrafts[itemKey];
+                    if (raw === undefined) return;
+                    setQtyDrafts((prev) => {
+                      const next = { ...prev };
+                      delete next[itemKey];
+                      return next;
+                    });
+                    const parsed = parseInt(raw, 10);
+                    if (Number.isFinite(parsed) && parsed >= 1 && parsed !== item.quantityDisplay) {
+                      updateCartItemQty(idx, parsed);
+                    }
+                  };
                   return (
                     <div
-                      key={`${item.product.id}-${item.presentation.id}${item.prescriptionCode ? `-${item.prescriptionCode}` : ''}`}
+                      key={itemKey}
                       className="py-2.5 px-1 flex flex-col gap-1.5 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -1545,24 +1663,51 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                           />
                           <button
                             type="button"
-                            onClick={() => updateCartItemQty(idx, item.quantityDisplay - 1)}
+                            onClick={() => {
+                              setQtyDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[itemKey];
+                                return next;
+                              });
+                              updateCartItemQty(idx, item.quantityDisplay - 1);
+                            }}
                             aria-label="Disminuir cantidad"
-                            className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center hover:bg-slate-100"
+                            className="w-7 h-7 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center hover:bg-slate-100"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
                           <input
-                            type="number"
-                            min={1}
-                            value={item.quantityDisplay}
-                            onChange={(e) => updateCartItemQty(idx, Number(e.target.value))}
-                            className="w-12 h-6 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-center text-slate-900 dark:text-white font-bold tabular-nums"
+                            type="text"
+                            inputMode="numeric"
+                            aria-label={`Cantidad para ${item.product.name}`}
+                            value={qtyDisplayStr}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/\D/g, '');
+                              setQtyDrafts((prev) => ({ ...prev, [itemKey]: cleaned }));
+                            }}
+                            onBlur={commitQtyDraft}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitQtyDraft();
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="w-12 h-7 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-center text-slate-900 dark:text-white font-bold tabular-nums"
                           />
                           <button
                             type="button"
-                            onClick={() => updateCartItemQty(idx, item.quantityDisplay + 1)}
+                            onClick={() => {
+                              setQtyDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[itemKey];
+                                return next;
+                              });
+                              updateCartItemQty(idx, item.quantityDisplay + 1);
+                            }}
                             aria-label="Aumentar cantidad"
-                            className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center hover:bg-slate-100"
+                            className="w-7 h-7 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center hover:bg-slate-100"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -1670,7 +1815,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                         onClick={() => setPaymentMethod(pm.key)}
                         className={`py-1.5 rounded-lg border font-semibold transition-colors ${
                           paymentMethod === pm.key
-                            ? 'bg-teal-100 text-teal-950 border-teal-400 dark:bg-teal-900/60 dark:text-teal-100 dark:border-teal-500'
+                            ? 'bg-brand-100 text-brand-900 border-brand-400 dark:bg-brand-900/60 dark:text-brand-100 dark:border-brand-500'
                             : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-[var(--surface-border)] hover:bg-[var(--surface-tint)]'
                         }`}
                       >

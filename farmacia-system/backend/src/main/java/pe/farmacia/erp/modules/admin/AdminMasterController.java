@@ -22,6 +22,42 @@ public class AdminMasterController {
         this.adminService = adminService;
     }
 
+    // ==================== DATOS DE LA EMPRESA / SEDE ====================
+
+    public record UpdateBranchReq(
+            @NotBlank(message = "El nombre o razón social de la empresa es obligatorio.") String name,
+            @NotBlank(message = "El RUC de la empresa es obligatorio.") String ruc,
+            String address,
+            String ubigeo,
+            String phone,
+            String sunatEstablishmentCode
+    ) {}
+
+    @GetMapping("/branch")
+    public Map<String, Object> getBranch(@AuthenticationPrincipal AuthenticatedUser admin) {
+        Long branchId = (admin != null && admin.branchId() != null) ? admin.branchId() : 1L;
+        return adminService.getBranch(branchId);
+    }
+
+    @PutMapping("/branch")
+    public Map<String, Object> updateBranch(
+            @AuthenticationPrincipal AuthenticatedUser admin,
+            @Valid @RequestBody UpdateBranchReq req
+    ) {
+        Long branchId = (admin != null && admin.branchId() != null) ? admin.branchId() : 1L;
+        Long adminId = (admin != null && admin.id() != null) ? admin.id() : 1L;
+        return adminService.updateBranch(
+                branchId,
+                req.name(),
+                req.ruc(),
+                req.address(),
+                req.ubigeo(),
+                req.phone(),
+                req.sunatEstablishmentCode(),
+                adminId
+        );
+    }
+
     // ==================== PROVEEDORES ====================
 
     public record CreateSupplierReq(

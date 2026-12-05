@@ -888,9 +888,8 @@ public class SaleService {
             itemsOut.add(row);
         }
 
-        List<Map<String, Object>> payments = jdbc.sql("""
-            SELECT payment_method AS paymentMethod, amount, cash_received AS cashReceived,
-                   cash_change AS cashChange, reference_code AS referenceCode
+        List<Map<String, Object>> paymentRows = jdbc.sql("""
+            SELECT payment_method, amount, cash_received, cash_change, reference_code
             FROM sale_payments
             WHERE sale_id = :saleId
             ORDER BY id ASC
@@ -898,6 +897,17 @@ public class SaleService {
                 .param("saleId", saleId)
                 .query()
                 .listOfRows();
+
+        List<Map<String, Object>> payments = new ArrayList<>();
+        for (Map<String, Object> pr : paymentRows) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("paymentMethod", pr.get("payment_method"));
+            row.put("amount", pr.get("amount"));
+            row.put("cashReceived", pr.get("cash_received"));
+            row.put("cashChange", pr.get("cash_change"));
+            row.put("referenceCode", pr.get("reference_code"));
+            payments.add(row);
+        }
 
         Optional<Map<String, Object>> sunatRow = jdbc.sql("""
             SELECT ss.status, ss.xml_filename, ss.xml_hash, ss.ticket, ss.cdr_code, ss.cdr_description

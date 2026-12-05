@@ -609,4 +609,108 @@ class AdminAndOpenApiIntegrationTest {
                 .single();
         assertTrue(auditCount >= 4L);
     }
+
+    @Test
+    void adminCanUpdateCompanyBranchAndThermalTicketIncludesPaymentMethod() throws Exception {
+        String cashier = cashierToken();
+        String admin = adminToken();
+
+        mockMvc.perform(get("/api/v1/admin/branch")
+                        .header("Authorization", "Bearer " + cashier))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/admin/branch")
+                        .header("Authorization", "Bearer " + cashier)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "NO AUTORIZADO",
+                                "ruc", "20600000001"
+                        ))))
+                .andExpect(status().isForbidden());
+
+        Map<String, Object> originalBranch = jdbc.sql("""
+            SELECT name, TRIM(ruc) AS ruc, address, TRIM(ubigeo) AS ubigeo,
+                   phone, TRIM(sunat_establishment_code) AS sunat_establishment_code
+            FROM branches
+            WHERE id = 1
+            """).query().singleRow();
+
+        try {
+            // RUC invalido -> 400 Bad Request
+            mockMvc.perform(put("/api/v1/admin/branch")
+                            .header("Authorization", "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", "BOTICA TEST",
+                                    "ruc", "123"
+                            ))))
+                    .andExpect(status().isBadRequest());
+
+            // Actualizacion valida de Datos de Empresa
+            mockMvc.perform(put("/api/v1/admin/branch")
+                            .header("Authorization", "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", "BOTICA SALUD INTEGRAL S.A.C.",
+                                    "ruc", "20601234567",
+                                    "address", "JR. UNION 456 - LIMA",
+                                    "ubigeo", "150101",
+                                    "phone", "01-4801122",
+                                    "sunatEstablishmentCode", "0000"
+                            ))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.name").value("BOTICA SALUD INTEGRAL S.A.C."))
+                    .andExpect(jsonPath("$.ruc").value("20601234567"))
+                    .andExpect(jsonPath("$.status").value("UPDATED"));
+
+            mockMvc.perform(get("/api/v1/admin/branch")
+                            .header("Authorization", "Bearer " + admin))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.name").value("BOTICA SALUD INTEGRAL S.A.C."))
+                    .andExpect(jsonPath("$.ruc").value("20601234567"))
+                    .andExpect(jsonPath("$.address").value("JR. UNION 456 - LIMA"));
+
+            Long branchAuditCount = jdbc.sql("""
+                SELECT COUNT(*) FROM audit_log
+                WHERE action = 'BRANCH_UPDATED' AND entity_table = 'branches' AND entity_id = 1
+                """).query(Long.class).single();
+            assertTrue(branchAuditCount >= 1L);
+
+            List<Long> saleIds = jdbc.sql("""
+                SELECT s.id
+                FROM sales s
+                WHERE EXISTS (SELECT 1 FROM sale_payments sp WHERE sp.sale_id = s.id)
+                ORDER BY s.id DESC
+                LIMIT 1
+                """).query(Long.class).list();
+
+            if (!saleIds.isEmpty()) {
+                Long saleId = saleIds.get(0);
+                mockMvc.perform(get("/api/v1/sales/" + saleId + "/ticket")
+                                .header("Authorization", "Bearer " + cashier))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.branch.name").value("BOTICA SALUD INTEGRAL S.A.C."))
+                        .andExpect(jsonPath("$.branch.ruc").value("20601234567"))
+                        .andExpect(jsonPath("$.payments[0].paymentMethod").isNotEmpty());
+            }
+        } finally {
+            jdbc.sql("""
+                UPDATE branches
+                SET name = :name,
+                    ruc = :ruc,
+                    address = :address,
+                    ubigeo = :ubigeo,
+                    phone = :phone,
+                    sunat_establishment_code = :estCode
+                WHERE id = 1
+                """)
+                    .param("name", originalBranch.get("name"))
+                    .param("ruc", originalBranch.get("ruc"))
+                    .param("address", originalBranch.get("address"))
+                    .param("ubigeo", originalBranch.get("ubigeo"))
+                    .param("phone", originalBranch.get("phone"))
+                    .param("estCode", originalBranch.get("sunat_establishment_code"))
+                    .update();
+        }
+    }
 }

@@ -67,7 +67,7 @@ export default function LoginScreen() {
               SOSFAR Clínico — Acceso al Sistema
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Autenticación Argon2id + JWT con control RBAC por permiso
+              Ingrese con su usuario y contraseña
             </p>
           </div>
         </div>

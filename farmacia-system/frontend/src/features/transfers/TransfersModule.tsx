@@ -414,7 +414,7 @@ export default function TransfersModule({ windowId }: MdiModuleProps) {
               autoFocus
               value={cancelPin}
               onChange={(e) => setCancelPin(e.target.value)}
-              placeholder="PIN (Demo: 1234)"
+              placeholder="PIN de supervisor"
               className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 font-mono"
             />
           </div>
