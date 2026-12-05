@@ -149,9 +149,9 @@ export default function RegistersSeriesAdminPanel() {
           />
           <button
             type="submit"
-            className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 inline-flex items-center gap-1"
+            className="rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold px-3 py-1.5 inline-flex items-center gap-1"
           >
-            <Plus className="w-3.5 h-3.5" /> Crear
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Crear
           </button>
         </form>
 
@@ -172,8 +172,10 @@ export default function RegistersSeriesAdminPanel() {
                   <button
                     type="button"
                     onClick={() => handleToggleRegister(r)}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      r.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      r.is_active
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700'
+                        : 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
                     }`}
                   >
                     {r.is_active ? 'ACTIVA' : 'INACTIVA'}
@@ -229,9 +231,9 @@ export default function RegistersSeriesAdminPanel() {
           />
           <button
             type="submit"
-            className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 inline-flex items-center justify-center gap-1"
+            className="rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold px-3 py-1.5 inline-flex items-center justify-center gap-1"
           >
-            <Plus className="w-3.5 h-3.5" /> Serie
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Serie
           </button>
         </form>
 
@@ -256,8 +258,10 @@ export default function RegistersSeriesAdminPanel() {
                   <button
                     type="button"
                     onClick={() => handleToggleSeries(s)}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      s.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      s.is_active
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700'
+                        : 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-600'
                     }`}
                   >
                     {s.is_active ? 'ACTIVA' : 'INACTIVA'}

@@ -32,25 +32,28 @@ export default function MdiTabBar() {
             No hay ventanas abiertas — seleccione un módulo arriba para comenzar.
           </span>
         ) : (
-          windows.map((win) => {
+          windows.map((win, idx) => {
             const mod = getModule(win.moduleId);
             const Icon = mod?.icon;
             const isActive = win.id === activeWindowId && !win.isMinimized;
             const isLeft = layoutMode === 'split' && split.leftWindowId === win.id;
             const isRight = layoutMode === 'split' && split.rightWindowId === win.id;
 
+            const handleTabKeyDown = (e: React.KeyboardEvent) => {
+              if (e.key === 'ArrowRight' && windows.length > 1) {
+                e.preventDefault();
+                focusWindow(windows[(idx + 1) % windows.length].id);
+              } else if (e.key === 'ArrowLeft' && windows.length > 1) {
+                e.preventDefault();
+                focusWindow(windows[(idx - 1 + windows.length) % windows.length].id);
+              }
+            };
+
             return (
               <div
                 key={win.id}
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => focusWindow(win.id)}
-                title={
-                  win.isDirty
-                    ? `${win.title} — Cambios sin guardar`
-                    : `${win.title}${win.subtitle ? ` (${win.subtitle})` : ''}`
-                }
-                className={`group shrink-0 max-w-[235px] flex items-center gap-1.5 px-3 py-1.5 rounded-t-lg border border-b-0 cursor-pointer text-xs transition-colors ${
+                role="presentation"
+                className={`group shrink-0 max-w-[235px] flex items-center rounded-t-lg border border-b-0 text-xs transition-colors ${
                   isActive
                     ? 'bg-white dark:bg-slate-900 border-[var(--surface-border)] text-slate-900 dark:text-white font-semibold border-t-2 border-t-brand-600'
                     : win.isMinimized
@@ -58,47 +61,60 @@ export default function MdiTabBar() {
                       : 'bg-white/60 dark:bg-slate-800/60 border-transparent text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                 }`}
               >
-                {Icon && (
-                  <Icon
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isActive ? 'text-brand-600 dark:text-brand-400' : 'text-slate-400'
-                    }`}
-                  />
-                )}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => focusWindow(win.id)}
+                  onKeyDown={handleTabKeyDown}
+                  title={
+                    win.isDirty
+                      ? `${win.title} — Cambios sin guardar`
+                      : `${win.title}${win.subtitle ? ` (${win.subtitle})` : ''}`
+                  }
+                  className="flex items-center gap-1.5 pl-3 pr-1.5 py-1.5 min-w-0 flex-1 text-left rounded-tl-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
+                >
+                  {Icon && (
+                    <Icon
+                      aria-hidden="true"
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isActive ? 'text-brand-600 dark:text-brand-400' : 'text-slate-400'
+                      }`}
+                    />
+                  )}
 
-                <span className="truncate">{win.title}</span>
+                  <span className="truncate">{win.title}</span>
 
-                {win.isDirty && (
-                  <span
-                    title={win.dirtyMessage || 'Cambios sin guardar'}
-                    className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
-                  />
-                )}
+                  {win.isDirty && (
+                    <span
+                      title={win.dirtyMessage || 'Cambios sin guardar'}
+                      aria-label="Cambios sin guardar"
+                      className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                    />
+                  )}
 
-                {isLeft && (
-                  <span className="px-1 py-0 text-[9px] font-bold rounded bg-brand-100 text-brand-800 dark:bg-brand-900 dark:text-brand-200">
-                    IZQ
-                  </span>
-                )}
-                {isRight && (
-                  <span className="px-1 py-0 text-[9px] font-bold rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200">
-                    DER
-                  </span>
-                )}
-                {win.isMinimized && (
-                  <Minus className="w-3 h-3 text-slate-400 shrink-0" aria-label="Minimizada" />
-                )}
+                  {isLeft && (
+                    <span className="px-1 py-0 text-[9px] font-bold rounded bg-brand-100 text-brand-800 dark:bg-brand-900 dark:text-brand-200 shrink-0">
+                      IZQ
+                    </span>
+                  )}
+                  {isRight && (
+                    <span className="px-1 py-0 text-[9px] font-bold rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 shrink-0">
+                      DER
+                    </span>
+                  )}
+                  {win.isMinimized && (
+                    <Minus className="w-3 h-3 text-slate-400 shrink-0" aria-label="Minimizada" />
+                  )}
+                </button>
 
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    requestCloseWindow(win.id);
-                  }}
+                  onClick={() => requestCloseWindow(win.id)}
                   aria-label={`Cerrar ${win.title}`}
-                  className="ml-0.5 p-0.5 rounded hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-900/60 dark:hover:text-red-300 text-slate-400 opacity-60 group-hover:opacity-100"
+                  className="mr-1.5 p-0.5 rounded hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-900/60 dark:hover:text-red-300 text-slate-400 opacity-70 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 shrink-0"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3 h-3" aria-hidden="true" />
                 </button>
               </div>
             );

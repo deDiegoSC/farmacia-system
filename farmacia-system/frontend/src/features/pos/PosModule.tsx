@@ -78,10 +78,10 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   const [cashTendered, setCashTendered] = useState<string>('');
   const [mixedPaymentMode, setMixedPaymentMode] = useState<boolean>(false);
   const [mixedPayments, setMixedPayments] = useState<
-    Array<{ paymentMethod: 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER' | 'CREDIT'; amount: string; referenceCode?: string }>
+    Array<{ id: string; paymentMethod: 'CASH' | 'YAPE' | 'PLIN' | 'CARD_POS' | 'TRANSFER' | 'CREDIT'; amount: string; referenceCode?: string }>
   >([
-    { paymentMethod: 'CASH', amount: '', referenceCode: '' },
-    { paymentMethod: 'YAPE', amount: '', referenceCode: '' },
+    { id: 'mp-cash', paymentMethod: 'CASH', amount: '', referenceCode: '' },
+    { id: 'mp-yape', paymentMethod: 'YAPE', amount: '', referenceCode: '' },
   ]);
   const [discountPinModalOpen, setDiscountPinModalOpen] = useState<boolean>(false);
   const [discountSupervisorPin, setDiscountSupervisorPin] = useState<string>('');
@@ -679,8 +679,8 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         setDiscountSupervisorPin('');
         setMixedPaymentMode(false);
         setMixedPayments([
-          { paymentMethod: 'CASH', amount: '', referenceCode: '' },
-          { paymentMethod: 'YAPE', amount: '', referenceCode: '' },
+          { id: 'mp-cash', paymentMethod: 'CASH', amount: '', referenceCode: '' },
+          { id: 'mp-yape', paymentMethod: 'YAPE', amount: '', referenceCode: '' },
         ]);
         setCheckoutIdempotencyKey(generateIdempotencyKey());
         broadcastDataChange();
@@ -1498,7 +1498,10 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                   const lineSubtotal =
                     item.presentation.priceInclIgv * item.quantityDisplay - item.discountAmount;
                   return (
-                    <div key={idx} className="py-2.5 px-1 flex flex-col gap-1.5 text-xs">
+                    <div
+                      key={`${item.product.id}-${item.presentation.id}${item.prescriptionCode ? `-${item.prescriptionCode}` : ''}`}
+                      className="py-2.5 px-1 flex flex-col gap-1.5 text-xs"
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div className="font-semibold text-slate-900 dark:text-white text-[13px] leading-snug">
                           {item.product.name}
@@ -1631,8 +1634,8 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                       const half = Math.round((cartTotal / 2) * 100) / 100;
                       const rest = Math.round((cartTotal - half) * 100) / 100;
                       setMixedPayments([
-                        { paymentMethod: 'CASH', amount: cartTotal > 0 ? half.toFixed(2) : '' },
-                        { paymentMethod: 'YAPE', amount: cartTotal > 0 ? rest.toFixed(2) : '' },
+                        { id: 'mp-cash', paymentMethod: 'CASH', amount: cartTotal > 0 ? half.toFixed(2) : '', referenceCode: '' },
+                        { id: 'mp-yape', paymentMethod: 'YAPE', amount: cartTotal > 0 ? rest.toFixed(2) : '', referenceCode: '' },
                       ]);
                     }
                     setMixedPaymentMode(!mixedPaymentMode);
@@ -1735,8 +1738,9 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
               ) : (
                 <div className="p-2.5 rounded-xl bg-[var(--surface-tint)]/60 border border-[var(--surface-border)] space-y-2 text-xs">
                   {mixedPayments.map((mp, idx) => (
-                    <div key={idx} className="flex items-center gap-1.5">
+                    <div key={mp.id} className="flex items-center gap-1.5">
                       <select
+                        aria-label={`Medio de pago ${idx + 1}`}
                         value={mp.paymentMethod}
                         onChange={(e) => {
                           const next = [...mixedPayments];
@@ -1784,10 +1788,11 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                       {mixedPayments.length > 2 && (
                         <button
                           type="button"
-                          onClick={() => setMixedPayments(mixedPayments.filter((_, i) => i !== idx))}
+                          aria-label="Eliminar línea de pago"
+                          onClick={() => setMixedPayments(mixedPayments.filter((x) => x.id !== mp.id))}
                           className="p-1 text-slate-400 hover:text-red-600"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       )}
                     </div>
@@ -1796,7 +1801,15 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
                     <button
                       type="button"
                       onClick={() =>
-                        setMixedPayments([...mixedPayments, { paymentMethod: 'CARD_POS', amount: '' }])
+                        setMixedPayments([
+                          ...mixedPayments,
+                          {
+                            id: `mp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            paymentMethod: 'CARD_POS',
+                            amount: '',
+                            referenceCode: '',
+                          },
+                        ])
                       }
                       className="text-brand-700 dark:text-brand-300 font-bold hover:underline"
                     >

@@ -177,12 +177,20 @@ function MdiWindowFrame({
 
       {/* Contenido vivo del modulo (sin iframes, Keep-Alive en memoria) */}
       <div className="flex-1 min-h-0 overflow-hidden">
-        <ModuleComponent
-          windowId={win.id}
-          isActive={isActive}
-          isVisible={isVisible}
-          params={win.params}
-        />
+        <React.Suspense
+          fallback={
+            <div className="p-6 text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Cargando módulo {win.title}...
+            </div>
+          }
+        >
+          <ModuleComponent
+            windowId={win.id}
+            isActive={isActive}
+            isVisible={isVisible}
+            params={win.params}
+          />
+        </React.Suspense>
       </div>
     </section>
   );

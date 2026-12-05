@@ -332,7 +332,7 @@ export default function CustomersModule({ windowId }: MdiModuleProps) {
             </div>
             <div className="max-h-64 overflow-y-auto">
               <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-900 text-slate-500">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 text-slate-500">
                   <tr>
                     <th className="py-1.5 px-2 text-left">Cliente / Doc</th>
                     <th className="py-1.5 px-2 text-left">Comprobante</th>

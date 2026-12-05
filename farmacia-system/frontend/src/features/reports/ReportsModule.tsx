@@ -380,8 +380,8 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {semaphoreRows
                   .filter((r) => repSemaphoreFilter === 'ALL' || r.semaphore === repSemaphoreFilter)
-                  .map((r, i) => (
-                    <tr key={i} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                  .map((r) => (
+                    <tr key={`${r.product_id}-${r.lot_id}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                       <td className="py-2 px-2 font-mono">{r.sku}</td>
                       <td className="py-2 px-2 font-bold text-slate-900 dark:text-white">{r.product_name}</td>
                       <td className="py-2 px-2">{r.laboratory_name}</td>
@@ -571,13 +571,13 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {semaphoreRows.map((r, i) => {
+                {semaphoreRows.map((r) => {
                   const key = `${r.product_id}-${r.lot_id}`;
                   const countedStr = physicalCounts[key] ?? '';
                   const hasCount = countedStr !== '';
                   const diff = hasCount ? Number(countedStr) - Number(r.stock_base) : 0;
                   return (
-                    <tr key={i} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                    <tr key={key} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                       <td className="py-2 px-2 font-mono">{r.sku}</td>
                       <td className="py-2 px-2 font-bold text-slate-900 dark:text-white">{r.product_name}</td>
                       <td className="py-2 px-2">{r.laboratory_name}</td>

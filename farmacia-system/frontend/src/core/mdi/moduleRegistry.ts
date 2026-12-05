@@ -1,3 +1,4 @@
+import { lazy } from 'react';
 import {
   ArrowLeftRight,
   Boxes,
@@ -10,17 +11,18 @@ import {
   Truck,
   Users,
 } from 'lucide-react';
-import CatalogModule from '../../features/catalog/CatalogModule';
-import ProductDetailModule from '../../features/catalog/ProductDetailModule';
-import CustomersModule from '../../features/customers/CustomersModule';
-import InventoryModule from '../../features/inventory/InventoryModule';
 import PosModule from '../../features/pos/PosModule';
-import PurchasesModule from '../../features/purchases/PurchasesModule';
-import ReportsModule from '../../features/reports/ReportsModule';
-import SettingsModule from '../../features/settings/SettingsModule';
-import SunatModule from '../../features/sunat/SunatModule';
-import TransfersModule from '../../features/transfers/TransfersModule';
 import { MdiModuleDefinition } from './types';
+
+const CatalogModule = lazy(() => import('../../features/catalog/CatalogModule'));
+const ProductDetailModule = lazy(() => import('../../features/catalog/ProductDetailModule'));
+const CustomersModule = lazy(() => import('../../features/customers/CustomersModule'));
+const InventoryModule = lazy(() => import('../../features/inventory/InventoryModule'));
+const PurchasesModule = lazy(() => import('../../features/purchases/PurchasesModule'));
+const ReportsModule = lazy(() => import('../../features/reports/ReportsModule'));
+const SettingsModule = lazy(() => import('../../features/settings/SettingsModule'));
+const SunatModule = lazy(() => import('../../features/sunat/SunatModule'));
+const TransfersModule = lazy(() => import('../../features/transfers/TransfersModule'));
 
 /**
  * Registro extensible de modulos MDI.

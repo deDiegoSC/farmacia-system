@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Edit3, Plus, Shield, Unlock } from 'lucide-react';
-import { Modal } from '../../../components/ui/DesignSystem';
+import { Modal, StatusBadge } from '../../../components/ui/DesignSystem';
 import { useAppShared } from '../../../core/context/AppSharedContext';
 import { parseJsonSafe } from '../../../core/utils/uuid';
 
@@ -143,9 +143,9 @@ export default function UsersAdminPanel() {
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5"
+          className="inline-flex items-center gap-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold px-3 py-1.5"
         >
-          <Plus className="w-3.5 h-3.5" /> Nuevo Usuario
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Nuevo Usuario
         </button>
       </div>
 
@@ -173,13 +173,7 @@ export default function UsersAdminPanel() {
                   </span>
                 </td>
                 <td className="py-2 px-2 text-center">
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                      u.is_active ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
-                    }`}
-                  >
-                    {u.is_active ? 'ACTIVO' : 'INACTIVO'}
-                  </span>
+                  <StatusBadge status={u.is_active ? 'ACTIVO' : 'INACTIVO'} />
                 </td>
                 <td className="py-2 px-2 text-right">
                   <button
@@ -322,7 +316,7 @@ export default function UsersAdminPanel() {
             <button
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              className="rounded-lg bg-brand-600 px-4 py-1.5 font-bold text-white hover:bg-brand-700 disabled:opacity-50"
             >
               {saving ? 'Guardando...' : 'Guardar Usuario'}
             </button>

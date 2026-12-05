@@ -39,7 +39,6 @@ export const THEME_PRESETS: ThemePresetDefinition[] = [
     id: 'burgundy',
     name: 'Burdeos Farmacia',
     subtitle: 'Vino clínico sobrio sobre lienzo crema rosado',
-    badge: 'Estilo referencia',
     hex: '#8C1022',
     canvasBg: '#FDF6F6',
     surfaceTint: '#FBF1F2',
@@ -58,6 +57,7 @@ export const THEME_PRESETS: ThemePresetDefinition[] = [
     id: 'emerald',
     name: 'Verde Botica',
     subtitle: 'Teal sanitario equilibrado para turnos largos',
+    badge: 'Recomendado clínico',
     hex: '#0F766E',
     canvasBg: '#F3FAF8',
     surfaceTint: '#EBF6F3',
@@ -85,8 +85,8 @@ export const THEME_PRESETS: ThemePresetDefinition[] = [
 
 export const DEFAULT_APPEARANCE: UserAppearance = {
   darkMode: false,
-  themePresetId: 'burgundy',
-  customBrandHex: '#8C1022',
+  themePresetId: 'emerald',
+  customBrandHex: '#0F766E',
   backgroundType: 'solid',
   patternId: 'clinical-dots',
   backgroundImageUrl: '',

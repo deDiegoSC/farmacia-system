@@ -18,29 +18,33 @@ function MdiShell() {
       <MdiTabBar />
 
       {bannerMsg && (
-        <div
-          role="status"
-          className={`shrink-0 px-4 py-1.5 text-xs font-semibold flex items-center justify-between border-b ${
-            bannerMsg.type === 'ok'
-              ? 'bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/90 dark:text-emerald-100 dark:border-emerald-800'
-              : 'bg-red-50 text-red-900 border-red-300 dark:bg-red-950/90 dark:text-red-100 dark:border-red-800'
-          }`}
-        >
-          <div className="flex items-center gap-2">
-            {bannerMsg.type === 'ok' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-            )}
-            <span>{bannerMsg.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={clearBanner}
-            className="text-xs underline opacity-75 hover:opacity-100"
+        <div className="fixed top-14 right-4 z-50 max-w-md pointer-events-none">
+          <div
+            role={bannerMsg.type === 'err' ? 'alert' : 'status'}
+            aria-live={bannerMsg.type === 'err' ? 'assertive' : 'polite'}
+            className={`pointer-events-auto px-3.5 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between gap-3 border ${
+              bannerMsg.type === 'ok'
+                ? 'bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/95 dark:text-emerald-100 dark:border-emerald-700'
+                : 'bg-red-50 text-red-900 border-red-300 dark:bg-red-950/95 dark:text-red-100 dark:border-red-700'
+            }`}
           >
-            Cerrar
-          </button>
+            <div className="flex items-center gap-2">
+              {bannerMsg.type === 'ok' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" aria-hidden="true" />
+              )}
+              <span>{bannerMsg.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={clearBanner}
+              aria-label="Cerrar notificación"
+              className="text-xs underline opacity-75 hover:opacity-100 shrink-0"
+            >
+              Cerrar
+            </button>
+          </div>
         </div>
       )}
 

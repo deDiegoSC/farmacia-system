@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Banknote, Ban, Plus, Trash2 } from 'lucide-react';
-import { formatDatePE, formatPEN, Modal } from '../../components/ui/DesignSystem';
+import { formatDatePE, formatPEN, Modal, StatusBadge } from '../../components/ui/DesignSystem';
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
@@ -560,7 +560,7 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                   <button
                     type="submit"
                     disabled={submitting || items.length === 0}
-                    className="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="rounded-lg bg-brand-600 px-4 py-2 font-bold text-white hover:bg-brand-700 disabled:opacity-50"
                   >
                     {submitting ? 'Registrando...' : 'Registrar Compra'}
                   </button>
@@ -575,7 +575,7 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
             </h2>
             <div className="max-h-[470px] overflow-y-auto">
               <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-500">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800 text-slate-500">
                   <tr>
                     <th className="py-2 px-2 text-left">Documento</th>
                     <th className="py-2 px-2 text-left">Proveedor / Detalle</th>
@@ -601,15 +601,7 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                         {pu.currency} {Number(pu.total || 0).toFixed(2)}
                       </td>
                       <td className="py-2 px-2 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            pu.status === 'VOIDED'
-                              ? 'bg-rose-100 text-rose-700'
-                              : 'bg-emerald-100 text-emerald-700'
-                          }`}
-                        >
-                          {pu.status}
-                        </span>
+                        <StatusBadge status={pu.status} />
                       </td>
                       <td className="py-2 px-2 text-right">
                         {canManage && pu.status === 'CONFIRMED' && (
@@ -619,9 +611,9 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                               setVoidTarget(pu);
                               setVoidPin('');
                             }}
-                            className="inline-flex items-center gap-1 rounded border border-rose-300 text-rose-700 px-2 py-0.5 text-[11px] font-bold hover:bg-rose-50"
+                            className="inline-flex items-center gap-1 rounded border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 px-2 py-0.5 text-[11px] font-bold hover:bg-rose-50 dark:hover:bg-rose-950/60"
                           >
-                            <Ban className="w-3 h-3" /> Anular
+                            <Ban className="w-3 h-3" aria-hidden="true" /> Anular
                           </button>
                         )}
                       </td>
@@ -651,7 +643,7 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-500">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800 text-slate-500">
                 <tr>
                   <th className="py-2 px-2 text-left">Proveedor</th>
                   <th className="py-2 px-2 text-left">Documento</th>
@@ -676,17 +668,7 @@ export default function PurchasesModule({ windowId }: MdiModuleProps) {
                       {formatPEN(pay.balance)}
                     </td>
                     <td className="py-2 px-2 text-center">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          pay.status === 'PAID'
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : pay.status === 'VOIDED'
-                            ? 'bg-rose-100 text-rose-700'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {pay.status}
-                      </span>
+                      <StatusBadge status={pay.status} />
                     </td>
                     <td className="py-2 px-2 text-right">
                       {canManage && pay.status === 'OPEN' && Number(pay.balance) > 0 && (

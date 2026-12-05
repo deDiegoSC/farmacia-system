@@ -3,21 +3,21 @@
 @tailwind utilities;
 
 :root {
-  /* Tema por defecto: Burdeos Farmacia (Estilo Referencia) */
-  --brand-50: 253 243 244;
-  --brand-100: 250 228 231;
-  --brand-200: 242 196 203;
-  --brand-300: 229 151 163;
-  --brand-400: 204 82 101;
-  --brand-500: 168 23 44;
-  --brand-600: 140 16 34;
-  --brand-700: 117 12 27;
-  --brand-800: 94 10 22;
-  --brand-900: 74 7 17;
+  /* Tema clínico por defecto: Verde Botica (#0F766E) — reserva el rojo solo para alertas VENCIDO/críticas */
+  --brand-50: 240 253 250;
+  --brand-100: 204 251 241;
+  --brand-200: 153 246 228;
+  --brand-300: 94 234 212;
+  --brand-400: 45 212 191;
+  --brand-500: 20 184 166;
+  --brand-600: 15 118 110;
+  --brand-700: 17 94 89;
+  --brand-800: 19 78 74;
+  --brand-900: 15 63 60;
 
-  --canvas-bg: #fdf6f6;
-  --surface-tint: #fbf1f2;
-  --surface-border: #e8d2d5;
+  --canvas-bg: #f3faf8;
+  --surface-tint: #ebf6f3;
+  --surface-border: #cbe5df;
   --panel-bg: rgba(255, 255, 255, 0.97);
 }
 
@@ -29,9 +29,21 @@
 }
 
 @layer base {
+  html {
+    scroll-padding-top: 4rem;
+  }
+
   body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     background-color: var(--canvas-bg);
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  button:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px rgb(var(--brand-600) / 0.45);
   }
 }
 
@@ -44,6 +56,17 @@
 [data-density="compact"] table th {
   padding-top: 0.3rem;
   padding-bottom: 0.3rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Patrones de fondo clínicos sutiles */

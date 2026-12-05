@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, FileKey2, Lock, ShieldAlert, Trash2, Upload } from 'lucide-react';
-import { formatDatePE } from '../../../components/ui/DesignSystem';
+import { formatDatePE, Modal } from '../../../components/ui/DesignSystem';
 import { useAppShared } from '../../../core/context/AppSharedContext';
 import { parseJsonSafe } from '../../../core/utils/uuid';
 
@@ -21,6 +21,9 @@ export default function SunatAdminPanel() {
   const [certPassword, setCertPassword] = useState<string>('');
   const [certPin, setCertPin] = useState<string>('');
   const [uploadingCert, setUploadingCert] = useState<boolean>(false);
+  const [deleteCertModalOpen, setDeleteCertModalOpen] = useState<boolean>(false);
+  const [deleteCertPin, setDeleteCertPin] = useState<string>('');
+  const [deletingCert, setDeletingCert] = useState<boolean>(false);
 
   const loadConfig = useCallback(async () => {
     try {
@@ -112,24 +115,29 @@ export default function SunatAdminPanel() {
     }
   };
 
-  const handleDeleteCertificate = async () => {
-    const pin = window.prompt('Ingrese PIN de Supervisor para eliminar el certificado almacenado:');
-    if (!pin) return;
+  const handleConfirmDeleteCertificate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteCertPin.trim()) return;
+    setDeletingCert(true);
     try {
       const res = await fetch('/api/v1/admin/sunat-config/certificate', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ branchId, supervisorPin: pin }),
+        body: JSON.stringify({ branchId, supervisorPin: deleteCertPin.trim() }),
       });
       const data = await parseJsonSafe(res);
       if (!res.ok) {
-        notify('err', data.message || 'No se pudo eliminar el certificado.');
+        notify('err', data?.message || 'No se pudo eliminar el certificado.');
         return;
       }
       setConfig(data);
+      setDeleteCertModalOpen(false);
+      setDeleteCertPin('');
       notify('ok', 'Certificado digital eliminado de base de datos.');
     } catch {
       notify('err', 'Error al eliminar certificado.');
+    } finally {
+      setDeletingCert(false);
     }
   };
 
@@ -298,10 +306,13 @@ export default function SunatAdminPanel() {
               </span>
               <button
                 type="button"
-                onClick={handleDeleteCertificate}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:underline"
+                onClick={() => {
+                  setDeleteCertPin('');
+                  setDeleteCertModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 dark:text-rose-400 hover:underline"
               >
-                <Trash2 className="w-3 h-3" /> Eliminar
+                <Trash2 className="w-3 h-3" aria-hidden="true" /> Eliminar
               </button>
             </div>
             <div className="text-[11px] text-slate-700 dark:text-slate-300 break-all">
@@ -358,12 +369,55 @@ export default function SunatAdminPanel() {
           <button
             type="submit"
             disabled={uploadingCert}
-            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 disabled:opacity-50"
+            className="w-full rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 disabled:opacity-50"
           >
             {uploadingCert ? 'Validando y Cifrando...' : 'Validar y Subir Certificado Cifrado'}
           </button>
         </form>
       </section>
+
+      <Modal
+        open={deleteCertModalOpen}
+        onClose={() => setDeleteCertModalOpen(false)}
+        title="Eliminar Certificado Digital Almacenado"
+        subtitle="Esta acción elimina el archivo PKCS#12 cifrado de la base de datos"
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleConfirmDeleteCertificate} className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="delete-cert-pin" className="block font-bold mb-1">
+              <Lock className="w-3.5 h-3.5 inline mr-1 text-red-600" aria-hidden="true" />
+              PIN de Supervisor *
+            </label>
+            <input
+              id="delete-cert-pin"
+              type="password"
+              required
+              autoFocus
+              value={deleteCertPin}
+              onChange={(e) => setDeleteCertPin(e.target.value)}
+              placeholder="PIN autorización"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 font-mono"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setDeleteCertModalOpen(false)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={deletingCert}
+              className="rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-1.5 disabled:opacity-50"
+            >
+              {deletingCert ? 'Eliminando...' : 'Eliminar Certificado'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

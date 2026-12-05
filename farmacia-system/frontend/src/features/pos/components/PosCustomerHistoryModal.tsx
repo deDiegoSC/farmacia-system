@@ -33,7 +33,7 @@ export default function PosCustomerHistoryModal({ open, history, onClose }: Prop
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
               {history.map((h, i) => (
-                <tr key={i}>
+                <tr key={`${h.sale_id}-${h.product_name}-${i}`}>
                   <td className="py-2 px-2 tabular-nums">
                     {new Date(h.created_at).toLocaleDateString('es-PE')}
                   </td>

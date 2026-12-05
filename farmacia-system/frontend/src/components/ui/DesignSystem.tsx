@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -41,7 +41,7 @@ export function SemaphoreBadge({
   if (semaphore === 'VENCIDO') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-red-50 text-red-800 border-red-300 dark:bg-red-950/80 dark:text-red-200 dark:border-red-700 tabular-nums">
-        <XCircle className="w-3 h-3 shrink-0" />
+        <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
         VENCIDO{dText}
       </span>
     );
@@ -49,7 +49,7 @@ export function SemaphoreBadge({
   if (semaphore === 'ROJO_30') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-orange-50 text-orange-800 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-700 tabular-nums">
-        <AlertTriangle className="w-3 h-3 shrink-0" />
+        <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
         ≤30 DÍAS{dText}
       </span>
     );
@@ -57,15 +57,46 @@ export function SemaphoreBadge({
   if (semaphore === 'AMARILLO_90') {
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-700 tabular-nums">
-        <Clock className="w-3 h-3 shrink-0" />
+        <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
         ≤90 DÍAS{dText}
       </span>
     );
   }
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-700 tabular-nums">
-      <CheckCircle2 className="w-3 h-3 shrink-0" />
+      <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
       VIGENTE{dText}
+    </span>
+  );
+}
+
+export function StatusBadge({ status, label }: { status: string; label?: string }) {
+  const norm = String(status || '').toUpperCase();
+  const display = label ?? status;
+  if (['ACTIVE', 'ACTIVO', 'ACTIVA', 'CONFIRMED', 'PAID', 'ACCEPTED'].includes(norm)) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700 whitespace-nowrap">
+        {display}
+      </span>
+    );
+  }
+  if (['VOIDED', 'REJECTED', 'INACTIVE', 'INACTIVO', 'INACTIVA'].includes(norm)) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-red-50 text-red-800 border-red-300 dark:bg-red-950/70 dark:text-red-200 dark:border-red-700 whitespace-nowrap">
+        {display}
+      </span>
+    );
+  }
+  if (['OPEN', 'PENDING', 'OBSERVED', 'SUNAT_BETA'].includes(norm)) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700 whitespace-nowrap">
+        {display}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 whitespace-nowrap">
+      {display}
     </span>
   );
 }
@@ -131,16 +162,65 @@ export function Modal({
   children,
   maxWidth = 'max-w-lg',
 }: ModalProps) {
+  const titleId = useId();
+  const subtitleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+
+    const getFocusable = () => {
+      if (!dialogRef.current) return [] as HTMLElement[];
+      return Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+    };
+
+    const raf = window.requestAnimationFrame(() => {
+      if (!dialogRef.current) return;
+      const auto = dialogRef.current.querySelector<HTMLElement>('[autofocus]');
+      if (auto) {
+        auto.focus();
+      } else {
+        const focusable = getFocusable();
+        (focusable[0] || dialogRef.current).focus();
+      }
+    });
+
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusable = getFocusable();
+        if (focusable.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', handleKey);
+      if (prevFocused && typeof prevFocused.focus === 'function') {
+        prevFocused.focus();
+      }
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -149,16 +229,27 @@ export function Modal({
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={subtitle ? subtitleId : undefined}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-[1px] p-4"
     >
       <div
-        className={`w-full ${maxWidth} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden`}
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`w-full ${maxWidth} bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden outline-none`}
       >
         <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
+            <h3 id={titleId} className="text-sm font-bold text-slate-900 dark:text-white">
+              {title}
+            </h3>
             {subtitle && (
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
+              <p id={subtitleId} className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {subtitle}
+              </p>
             )}
           </div>
           <button
@@ -167,7 +258,7 @@ export function Modal({
             aria-label="Cerrar ventana"
             className="p-1 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 dark:hover:text-white dark:hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
         <div className="p-4">{children}</div>

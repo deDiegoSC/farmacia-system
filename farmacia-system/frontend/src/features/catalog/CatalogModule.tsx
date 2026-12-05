@@ -169,9 +169,9 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-700"
               >
-                <Plus className="h-3.5 w-3.5" /> Nuevo Producto
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Nuevo Producto
               </button>
             )}
             <Modal
@@ -397,7 +397,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                   <button
                     type="submit"
                     disabled={creatingProduct}
-                    className="rounded-lg bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    className="rounded-lg bg-brand-600 px-4 py-1.5 font-bold text-white hover:bg-brand-700 disabled:opacity-50"
                   >
                     {creatingProduct ? 'Guardando...' : 'Guardar Producto'}
                   </button>
