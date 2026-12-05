@@ -38,6 +38,9 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
   const [applyCountPin, setApplyCountPin] = useState<string>('');
   const [invariantsData, setInvariantsData] = useState<any>({ allHealthy: true, invariants: [] });
   const [auditLogRows, setAuditLogRows] = useState<any[]>([]);
+  const [auditRestricted, setAuditRestricted] = useState<boolean>(false);
+  const [reportErrors, setReportErrors] = useState<Partial<Record<ReportSubMode, string>>>({});
+  const [kardexSearch, setKardexSearch] = useState<string>('');
   const [profitFromDate, setProfitFromDate] = useState<string>(
     () => `${new Date().toISOString().slice(0, 8)}01`,
   );
@@ -47,6 +50,15 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
   const loadReports = useCallback(async () => {
     const labParam = repLabId ? `&laboratoryId=${repLabId}` : '';
     const prodParam = filterProductId ? `&productId=${filterProductId}` : '';
+    const nextErrors: Partial<Record<ReportSubMode, string>> = {};
+    const readErr = async (res: Response, fallback: string) => {
+      try {
+        const body = await res.json();
+        return body?.message || `${fallback} (HTTP ${res.status})`;
+      } catch {
+        return `${fallback} (HTTP ${res.status})`;
+      }
+    };
     try {
       const [semRes, karRes, psyRes, invRes, audRes, cntRes, profRes] = await Promise.all([
         fetch(
@@ -63,15 +75,66 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
           `/api/reports/profitability?warehouseId=${warehouseId}&from=${profitFromDate}&to=${profitToDate}`,
         ),
       ]);
-      if (semRes.ok) setSemaphoreRows(await semRes.json());
-      if (karRes.ok) setKardexRows(await karRes.json());
-      if (psyRes.ok) setPsychoRows(await psyRes.json());
-      if (invRes.ok) setInvariantsData(await invRes.json());
-      if (audRes.ok) setAuditLogRows(await audRes.json());
-      if (cntRes.ok) setCountHistory(await cntRes.json());
-      if (profRes.ok) setProfitData(await profRes.json());
+      if (semRes.ok) {
+        setSemaphoreRows(await semRes.json());
+      } else {
+        const msg = await readErr(semRes, 'No se pudo cargar el Semáforo de Vencimientos');
+        nextErrors.SEMAPHORE = msg;
+        nextErrors.BLIND_COUNT = msg;
+      }
+
+      if (karRes.ok) {
+        setKardexRows(await karRes.json());
+      } else {
+        setKardexRows([]);
+        nextErrors.KARDEX_LOTS = await readErr(karRes, 'No se pudo cargar el Kardex por Lote');
+      }
+
+      if (psyRes.ok) {
+        setPsychoRows(await psyRes.json());
+      } else if (psyRes.status === 403) {
+        setPsychoRows([]);
+        nextErrors.PSYCHOTROPICS = 'Acceso restringido: requiere rol Químico Farmacéutico o Administrador.';
+      } else {
+        setPsychoRows([]);
+        nextErrors.PSYCHOTROPICS = await readErr(psyRes, 'No se pudo cargar el Padrón DIGEMID');
+      }
+
+      if (invRes.ok) {
+        setInvariantsData(await invRes.json());
+      } else {
+        nextErrors.INVARIANTS = await readErr(invRes, 'No se pudieron verificar las invariantes contables');
+      }
+
+      if (audRes.ok) {
+        setAuditRestricted(false);
+        setAuditLogRows(await audRes.json());
+      } else if (audRes.status === 403) {
+        setAuditRestricted(true);
+        setAuditLogRows([]);
+      }
+
+      if (cntRes.ok) {
+        setCountHistory(await cntRes.json());
+      } else if (!nextErrors.BLIND_COUNT) {
+        nextErrors.BLIND_COUNT = await readErr(cntRes, 'No se pudo cargar el historial de conteos');
+      }
+
+      if (profRes.ok) {
+        setProfitData(await profRes.json());
+      } else {
+        nextErrors.PROFITABILITY = await readErr(profRes, 'No se pudo cargar el reporte de rentabilidad');
+      }
+      setReportErrors(nextErrors);
     } catch {
-      // ignore
+      setReportErrors({
+        SEMAPHORE: 'Error de conexión al cargar los reportes.',
+        KARDEX_LOTS: 'Error de conexión al cargar el Kardex.',
+        PSYCHOTROPICS: 'Error de conexión al cargar Psicotrópicos.',
+        BLIND_COUNT: 'Error de conexión al cargar Conteo Ciego.',
+        INVARIANTS: 'Error de conexión al cargar Invariantes.',
+        PROFITABILITY: 'Error de conexión al cargar Rentabilidad.',
+      });
     }
   }, [warehouseId, repLabId, repIncludeZero, repOrderMode, filterProductId, profitFromDate, profitToDate]);
 
@@ -285,6 +348,14 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                 Filtro Prod #{filterProductId} ✕
               </button>
             )}
+            <input
+              type="search"
+              value={kardexSearch}
+              onChange={(e) => setKardexSearch(e.target.value)}
+              placeholder="Buscar producto, SKU, lote o doc..."
+              aria-label="Buscar movimientos en Kardex"
+              className="w-56 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-900 dark:text-white"
+            />
             <span className="text-slate-600 dark:text-slate-400 font-semibold">Orden de Lotes:</span>
             <button
               type="button"
@@ -311,6 +382,22 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
           </div>
         )}
       </div>
+
+      {reportErrors[repMode] && (
+        <div
+          role="alert"
+          className="bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 rounded-xl px-4 py-2.5 text-xs font-semibold flex items-center justify-between gap-3"
+        >
+          <span>{reportErrors[repMode]}</span>
+          <button
+            type="button"
+            onClick={loadReports}
+            className="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 shrink-0"
+          >
+            Reintentar
+          </button>
+        </div>
+      )}
 
       {repMode === 'SEMAPHORE' && (
         <div className="space-y-3">
@@ -378,9 +465,20 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-                {semaphoreRows
-                  .filter((r) => repSemaphoreFilter === 'ALL' || r.semaphore === repSemaphoreFilter)
-                  .map((r) => (
+                {(() => {
+                  const filteredSem = semaphoreRows.filter(
+                    (r) => repSemaphoreFilter === 'ALL' || r.semaphore === repSemaphoreFilter,
+                  );
+                  if (filteredSem.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={10} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                          No se encontraron lotes que coincidan con los filtros seleccionados.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return filteredSem.map((r) => (
                     <tr key={`${r.product_id}-${r.lot_id}`} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
                       <td className="py-2 px-2 font-mono">{r.sku}</td>
                       <td className="py-2 px-2 font-bold text-slate-900 dark:text-white">{r.product_name}</td>
@@ -403,7 +501,8 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                         {formatPEN(r.valued_stock)}
                       </td>
                     </tr>
-                  ))}
+                  ));
+                })()}
               </tbody>
             </table>
           </div>
@@ -428,46 +527,67 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-              {kardexRows.map((k) => (
-                <tr key={k.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
-                  <td className="py-2 px-2 text-slate-500 tabular-nums">
-                    {new Date(k.created_at).toLocaleString('es-PE')}
-                  </td>
-                  <td className="py-2 px-2">
-                    <span
-                      className={`px-2 py-0.5 rounded font-bold border ${
+              {(() => {
+                const q = kardexSearch.trim().toLowerCase();
+                const filteredKardex = q
+                  ? kardexRows.filter((k) =>
+                      [k.product_name, k.sku, k.lot_code, k.document_number, k.kardex_label, k.created_by_user]
+                        .filter(Boolean)
+                        .some((v) => String(v).toLowerCase().includes(q)),
+                    )
+                  : kardexRows;
+                if (filteredKardex.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={10} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                        {q || filterProductId
+                          ? 'No hay movimientos de Kardex que coincidan con el filtro aplicado.'
+                          : 'Aún no hay movimientos registrados en el Kardex para este almacén.'}
+                      </td>
+                    </tr>
+                  );
+                }
+                return filteredKardex.map((k) => (
+                  <tr key={k.id} className="hover:bg-slate-50 dark:hover:bg-slate-700/40">
+                    <td className="py-2 px-2 text-slate-500 tabular-nums">
+                      {new Date(k.created_at).toLocaleString('es-PE')}
+                    </td>
+                    <td className="py-2 px-2">
+                      <span
+                        className={`px-2 py-0.5 rounded font-bold border ${
+                          k.direction === 1
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-700'
+                            : 'bg-red-50 text-red-800 border-red-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-700'
+                        }`}
+                      >
+                        {k.kardex_label}
+                      </span>
+                    </td>
+                    <td className="py-2 px-2 font-mono">{k.document_number}</td>
+                    <td className="py-2 px-2 font-bold text-slate-900 dark:text-white">{k.product_name}</td>
+                    <td className="py-2 px-2 font-mono font-bold text-brand-700 dark:text-amber-300">
+                      {k.lot_code}
+                    </td>
+                    <td className="py-2 px-2 tabular-nums">{formatDatePE(k.expiration_date)}</td>
+                    <td
+                      className={`py-2 px-2 text-right font-extrabold tabular-nums ${
                         k.direction === 1
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-700'
-                          : 'bg-red-50 text-red-800 border-red-300 dark:bg-rose-950 dark:text-rose-300 dark:border-rose-700'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-red-700 dark:text-rose-400'
                       }`}
                     >
-                      {k.kardex_label}
-                    </span>
-                  </td>
-                  <td className="py-2 px-2 font-mono">{k.document_number}</td>
-                  <td className="py-2 px-2 font-bold text-slate-900 dark:text-white">{k.product_name}</td>
-                  <td className="py-2 px-2 font-mono font-bold text-brand-700 dark:text-amber-300">
-                    {k.lot_code}
-                  </td>
-                  <td className="py-2 px-2 tabular-nums">{formatDatePE(k.expiration_date)}</td>
-                  <td
-                    className={`py-2 px-2 text-right font-extrabold tabular-nums ${
-                      k.direction === 1
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-red-700 dark:text-rose-400'
-                    }`}
-                  >
-                    {k.direction === 1 ? `+${k.quantity_base}` : `-${k.quantity_base}`}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                    {k.lot_balance_after}
-                  </td>
-                  <td className="py-2 px-2 text-right font-mono text-slate-600 dark:text-slate-300 tabular-nums">
-                    {k.product_balance_after}
-                  </td>
-                  <td className="py-2 px-2 text-slate-500">{k.created_by_user}</td>
-                </tr>
-              ))}
+                      {k.direction === 1 ? `+${k.quantity_base}` : `-${k.quantity_base}`}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono font-bold text-slate-900 dark:text-white tabular-nums">
+                      {k.lot_balance_after}
+                    </td>
+                    <td className="py-2 px-2 text-right font-mono text-slate-600 dark:text-slate-300 tabular-nums">
+                      {k.product_balance_after}
+                    </td>
+                    <td className="py-2 px-2 text-slate-500">{k.created_by_user}</td>
+                  </tr>
+                ));
+              })()}
             </tbody>
           </table>
         </div>
@@ -491,27 +611,35 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
-              {psychoRows.map((pr) => (
-                <tr key={pr.id}>
-                  <td className="py-2 px-2 tabular-nums">
-                    {new Date(pr.created_at).toLocaleString('es-PE')}
+              {psychoRows.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                    No existen dispensaciones de medicamentos psicotrópicos registradas aún.
                   </td>
-                  <td className="py-2 px-2 font-mono font-bold text-slate-900 dark:text-white">
-                    {pr.sale_document}
-                  </td>
-                  <td className="py-2 px-2 font-bold text-violet-800 dark:text-violet-300">
-                    {pr.product_name}
-                  </td>
-                  <td className="py-2 px-2 text-right font-bold tabular-nums">{pr.quantity_base}</td>
-                  <td className="py-2 px-2">
-                    CMP {pr.cmp_number} — {pr.doctor_name}
-                  </td>
-                  <td className="py-2 px-2 font-mono font-bold text-brand-700 dark:text-amber-300">
-                    {pr.prescription_code}
-                  </td>
-                  <td className="py-2 px-2">{pr.patient_name}</td>
                 </tr>
-              ))}
+              ) : (
+                psychoRows.map((pr) => (
+                  <tr key={pr.id}>
+                    <td className="py-2 px-2 tabular-nums">
+                      {new Date(pr.created_at).toLocaleString('es-PE')}
+                    </td>
+                    <td className="py-2 px-2 font-mono font-bold text-slate-900 dark:text-white">
+                      {pr.sale_document}
+                    </td>
+                    <td className="py-2 px-2 font-bold text-violet-800 dark:text-violet-300">
+                      {pr.product_name}
+                    </td>
+                    <td className="py-2 px-2 text-right font-bold tabular-nums">{pr.quantity_base}</td>
+                    <td className="py-2 px-2">
+                      CMP {pr.cmp_number} — {pr.doctor_name}
+                    </td>
+                    <td className="py-2 px-2 font-mono font-bold text-brand-700 dark:text-amber-300">
+                      {pr.prescription_code}
+                    </td>
+                    <td className="py-2 px-2">{pr.patient_name}</td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -571,6 +699,13 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                {semaphoreRows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="py-6 text-center text-slate-500 dark:text-slate-400">
+                      No hay lotes con stock disponible en este almacén para contar.
+                    </td>
+                  </tr>
+                )}
                 {semaphoreRows.map((r) => {
                   const key = `${r.product_id}-${r.lot_id}`;
                   const countedStr = physicalCounts[key] ?? '';
@@ -659,10 +794,10 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                       <td className="py-1.5 px-2">{c.warehouse_name}</td>
                       <td className="py-1.5 px-2">{c.created_by_name}</td>
                       <td className="py-1.5 px-2 text-right tabular-nums font-bold">{c.total_items}</td>
-                      <td className="py-1.5 px-2 text-right tabular-nums font-bold text-emerald-700">
+                      <td className="py-1.5 px-2 text-right tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
                         +{c.total_surplus}
                       </td>
-                      <td className="py-1.5 px-2 text-right tabular-nums font-bold text-red-700">
+                      <td className="py-1.5 px-2 text-right tabular-nums font-bold text-red-700 dark:text-rose-400">
                         {c.total_shortage}
                       </td>
                     </tr>
@@ -737,7 +872,9 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
             </h3>
             {auditLogRows.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">
-                Aún no hay operaciones sensibles registradas. Emita una Nota de Crédito o un Reajuste de Salida (09) con PIN para ver el registro JSONB.
+                {auditRestricted
+                  ? 'Acceso restringido: requiere rol Químico Farmacéutico o Administrador para consultar la bitácora.'
+                  : 'Aún no hay operaciones sensibles registradas. Emita una Nota de Crédito o un Reajuste de Salida (09) con PIN para ver el registro JSONB.'}
               </p>
             ) : (
               <table className="w-full text-left border-collapse">
@@ -790,7 +927,7 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
                 Rentabilidad Real (Ventas Netas vs COSP) y Comisiones por Vendedor
               </h3>
               <p className="text-[11px] text-slate-500">
-                Calculado sobre ventas emitidas excluyendo comprobantes anulados (`VOIDED`).
+                Calculado sobre ventas emitidas excluyendo comprobantes anulados y Notas de Crédito.
               </p>
             </div>
             <div className="flex items-end gap-2 text-xs">

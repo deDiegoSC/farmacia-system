@@ -53,7 +53,7 @@ public class InventoryCountService {
     ) {}
 
     public List<Map<String, Object>> listCounts(Long warehouseId) {
-        return jdbc.sql("""
+        StringBuilder sql = new StringBuilder("""
             SELECT ic.id, ic.warehouse_id, w.name AS warehouse_name,
                    ic.laboratory_id, COALESCE(l.name, 'Todos') AS laboratory_name,
                    ic.blind_count, ic.status, ic.created_at,
@@ -65,13 +65,17 @@ public class InventoryCountService {
             JOIN warehouses w ON w.id = ic.warehouse_id
             JOIN users u ON u.id = ic.created_by
             LEFT JOIN laboratories l ON l.id = ic.laboratory_id
-            WHERE (:whId IS NULL OR ic.warehouse_id = :whId)
-            ORDER BY ic.id DESC
-            LIMIT 30
-            """)
-                .param("whId", warehouseId)
-                .query()
-                .listOfRows();
+            """);
+        if (warehouseId != null) {
+            sql.append(" WHERE ic.warehouse_id = :whId ");
+        }
+        sql.append(" ORDER BY ic.id DESC LIMIT 30");
+
+        var spec = jdbc.sql(sql.toString());
+        if (warehouseId != null) {
+            spec = spec.param("whId", warehouseId);
+        }
+        return spec.query().listOfRows();
     }
 
     @Transactional

@@ -357,6 +357,48 @@ class P2FunctionalFeaturesIntegrationTest {
 
     @Test
     @Order(7)
+    void reportEndpointsWorkWithOptionalNullFilters() throws Exception {
+        String token = jwtTokenService.generateAccessToken(adminUser);
+
+        mockMvc.perform(get("/api/v1/reports/kardex-lots")
+                        .param("warehouseId", "1")
+                        .param("orderMode", "FEFO")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$[0].kardex_label").exists());
+
+        mockMvc.perform(get("/api/v1/reports/kardex-lots")
+                        .param("warehouseId", "1")
+                        .param("orderMode", "FIFO")
+                        .param("productId", "1")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$[0].product_id").value(1));
+
+        mockMvc.perform(get("/api/v1/reports/expiration-semaphore")
+                        .param("warehouseId", "1")
+                        .param("includeZeroStock", "false")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray())
+                .andExpect(jsonPath("$[0].semaphore").exists());
+
+        mockMvc.perform(get("/api/v1/reports/expiration-semaphore/excel")
+                        .param("warehouseId", "1")
+                        .param("includeZeroStock", "false")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/inventory/counts")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    @Order(8)
     void allFourAccountingInvariantsRemainHealthyAfterP2Operations() {
         Map<String, Object> result = invariantCheckService.verifyAllInvariants();
         assertTrue(Boolean.TRUE.equals(result.get("allHealthy")),

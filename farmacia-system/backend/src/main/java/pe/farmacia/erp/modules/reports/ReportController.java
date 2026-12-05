@@ -40,7 +40,7 @@ public class ReportController {
             @RequestParam(required = false) Long laboratoryId,
             @RequestParam(defaultValue = "false") boolean includeZeroStock
     ) {
-        String sql = """
+        StringBuilder sql = new StringBuilder("""
             SELECT p.id AS product_id, p.sku, p.name AS product_name,
                    COALESCE(lab.short_name, lab.name, 'S/L') AS laboratory_name,
                    u.code AS base_unit,
@@ -62,17 +62,22 @@ public class ReportController {
             LEFT JOIN laboratories lab ON lab.id = p.laboratory_id
             LEFT JOIN stock_balances sb ON sb.warehouse_id = ls.warehouse_id AND sb.product_id = p.id
             WHERE ls.warehouse_id = :whId
-              AND (:includeZero = TRUE OR ls.stock_base > 0)
-              AND (:labId IS NULL OR p.laboratory_id = :labId)
-            ORDER BY l.expiration_date ASC, p.name ASC
-            """;
+            """);
 
-        return jdbc.sql(sql)
-                .param("whId", warehouseId)
-                .param("includeZero", includeZeroStock)
-                .param("labId", laboratoryId)
-                .query()
-                .listOfRows();
+        if (!includeZeroStock) {
+            sql.append(" AND ls.stock_base > 0 ");
+        }
+        if (laboratoryId != null) {
+            sql.append(" AND p.laboratory_id = :labId ");
+        }
+        sql.append(" ORDER BY l.expiration_date ASC, p.name ASC");
+
+        var spec = jdbc.sql(sql.toString())
+                .param("whId", warehouseId);
+        if (laboratoryId != null) {
+            spec = spec.param("labId", laboratoryId);
+        }
+        return spec.query().listOfRows();
     }
 
     /**
@@ -143,7 +148,7 @@ public class ReportController {
                 ? "ls.entry_date ASC, l.expiration_date ASC, im.id ASC"
                 : "l.expiration_date ASC, ls.entry_date ASC, im.id ASC";
 
-        String sql = """
+        StringBuilder sql = new StringBuilder("""
             SELECT im.id, im.created_at, im.movement_type, im.direction,
                    CASE im.movement_type
                        WHEN 'OPENING' THEN 'Apertura(37)'
@@ -162,22 +167,26 @@ public class ReportController {
                    ls.entry_date, ls.stock_initial AS lot_stock_initial, ls.stock_base AS lot_stock_current,
                    im.quantity_base, im.unit_cost,
                    im.lot_balance_after, im.product_balance_after,
-                   u.username AS created_by_user
+                   COALESCE(u.username, 'sistema') AS created_by_user
             FROM inventory_movements im
             JOIN products p ON p.id = im.product_id
             JOIN lots l ON l.id = im.lot_id
             JOIN lot_stock ls ON ls.warehouse_id = im.warehouse_id AND ls.lot_id = im.lot_id
-            JOIN users u ON u.id = im.created_by
+            LEFT JOIN users u ON u.id = im.created_by
             WHERE im.warehouse_id = :whId
-              AND (:prodId IS NULL OR im.product_id = :prodId)
-            ORDER BY p.name ASC,
-            """ + orderBy + " LIMIT 300";
+            """);
 
-        return jdbc.sql(sql)
-                .param("whId", warehouseId)
-                .param("prodId", productId)
-                .query()
-                .listOfRows();
+        if (productId != null) {
+            sql.append(" AND im.product_id = :prodId ");
+        }
+        sql.append(" ORDER BY p.name ASC, ").append(orderBy).append(" LIMIT 300");
+
+        var spec = jdbc.sql(sql.toString())
+                .param("whId", warehouseId);
+        if (productId != null) {
+            spec = spec.param("prodId", productId);
+        }
+        return spec.query().listOfRows();
     }
 
     /**
