@@ -165,6 +165,9 @@ export function Modal({
   const titleId = useId();
   const subtitleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -181,9 +184,14 @@ export function Modal({
 
     const raf = window.requestAnimationFrame(() => {
       if (!dialogRef.current) return;
-      const auto = dialogRef.current.querySelector<HTMLElement>('[autofocus]');
-      if (auto) {
-        auto.focus();
+      if (dialogRef.current.contains(document.activeElement) && document.activeElement !== dialogRef.current) {
+        return;
+      }
+      const firstBodyFocusable = bodyRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (firstBodyFocusable) {
+        firstBodyFocusable.focus();
       } else {
         const focusable = getFocusable();
         (focusable[0] || dialogRef.current).focus();
@@ -193,7 +201,7 @@ export function Modal({
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab') {
@@ -221,7 +229,7 @@ export function Modal({
         prevFocused.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -261,7 +269,7 @@ export function Modal({
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
-        <div className="p-4">{children}</div>
+        <div ref={bodyRef} className="p-4">{children}</div>
       </div>
     </div>
   );
