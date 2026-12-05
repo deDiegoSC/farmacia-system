@@ -178,7 +178,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
               open={showNewModal}
               onClose={() => setShowNewModal(false)}
               title="Registrar Nuevo Producto Farmacéutico"
-              maxWidth="max-w-2xl"
+              maxWidth="max-w-3xl"
             >
               <form onSubmit={handleCreateProduct} className="space-y-3 text-xs">
                 <div className="grid grid-cols-3 gap-2">
@@ -346,7 +346,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2 items-center">
+                <div className="grid grid-cols-2 gap-2">
                   <input
                     value={newProd.shelfLocation}
                     onChange={(e) => setNewProd((p) => ({ ...p, shelfLocation: e.target.value }))}
@@ -359,32 +359,32 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                     placeholder="Reg. Sanitario DIGEMID"
                     className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
                   />
-                  <div className="flex items-center gap-3">
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newProd.allowFraction}
-                        onChange={(e) => setNewProd((p) => ({ ...p, allowFraction: e.target.checked }))}
-                      />
-                      Fraccionable
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newProd.isPsychotropic}
-                        onChange={(e) => setNewProd((p) => ({ ...p, isPsychotropic: e.target.checked }))}
-                      />
-                      Psicotrópico
-                    </label>
-                    <label className="inline-flex items-center gap-1 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newProd.requiresPrescription}
-                        onChange={(e) => setNewProd((p) => ({ ...p, requiresPrescription: e.target.checked }))}
-                      />
-                      Receta
-                    </label>
-                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-5 pt-1">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newProd.allowFraction}
+                      onChange={(e) => setNewProd((p) => ({ ...p, allowFraction: e.target.checked }))}
+                    />
+                    Fraccionable
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newProd.isPsychotropic}
+                      onChange={(e) => setNewProd((p) => ({ ...p, isPsychotropic: e.target.checked }))}
+                    />
+                    Psicotrópico
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newProd.requiresPrescription}
+                      onChange={(e) => setNewProd((p) => ({ ...p, requiresPrescription: e.target.checked }))}
+                    />
+                    Receta
+                  </label>
                 </div>
                 <div className="flex justify-end gap-2 pt-2">
                   <button
