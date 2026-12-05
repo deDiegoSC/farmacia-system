@@ -35,6 +35,7 @@ interface AppSharedContextValue {
   updateAppearance: (patch: Partial<UserAppearance>) => void;
   resetAppearance: () => void;
   masters: MastersData;
+  refreshMasters: () => Promise<void>;
   customers: any[];
   refreshCustomers: () => Promise<void>;
   activeCashSession: any | null;
@@ -370,9 +371,10 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
 
   const broadcastDataChange = useCallback(() => {
     setDataVersion((v) => v + 1);
+    loadMasters();
     refreshCustomers();
     refreshCashSession();
-  }, [refreshCustomers, refreshCashSession]);
+  }, [loadMasters, refreshCustomers, refreshCashSession]);
 
   const notify = useCallback((type: 'ok' | 'err', text: string) => {
     setBannerMsg({ type, text });
@@ -434,6 +436,7 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
         updateAppearance,
         resetAppearance,
         masters,
+        refreshMasters: loadMasters,
         customers,
         refreshCustomers,
         activeCashSession,

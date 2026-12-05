@@ -296,14 +296,352 @@ public class CatalogService {
         return Map.of(
                 "warehouses", jdbc.sql("SELECT id, branch_id, code, name, is_default_pos FROM warehouses WHERE is_active = TRUE ORDER BY id").query().listOfRows(),
                 "laboratories", jdbc.sql("SELECT id, code, name, short_name FROM laboratories WHERE is_active = TRUE ORDER BY name").query().listOfRows(),
-                "activeIngredients", jdbc.sql("SELECT id, name FROM active_ingredients ORDER BY name").query().listOfRows(),
-                "therapeuticActions", jdbc.sql("SELECT id, name FROM therapeutic_actions ORDER BY name").query().listOfRows(),
+                "activeIngredients", jdbc.sql("SELECT id, name, description FROM active_ingredients ORDER BY name").query().listOfRows(),
+                "therapeuticActions", jdbc.sql("SELECT id, name, description FROM therapeutic_actions ORDER BY name").query().listOfRows(),
                 "pharmaceuticalForms", jdbc.sql("SELECT id, code, name FROM pharmaceutical_forms ORDER BY name").query().listOfRows(),
                 "units", jdbc.sql("SELECT id, code, name, sunat_code FROM units_of_measure ORDER BY id").query().listOfRows(),
                 "taxTypes", jdbc.sql("SELECT code, rate, sunat_afectacion_code FROM tax_types ORDER BY code").query().listOfRows(),
                 "suppliers", jdbc.sql("SELECT id, ruc, business_name, payment_terms_days FROM suppliers WHERE is_active = TRUE ORDER BY business_name").query().listOfRows(),
                 "doctors", jdbc.sql("SELECT id, cmp_number, full_name, specialty FROM doctors WHERE is_active = TRUE ORDER BY full_name").query().listOfRows()
         );
+    }
+
+    // ==================== MAESTROS FARMACEUTICOS ====================
+
+    public List<Map<String, Object>> listLaboratories() {
+        return jdbc.sql("""
+            SELECT l.id, l.code, l.name, l.short_name, l.is_active,
+                   (SELECT COUNT(*) FROM products p WHERE p.laboratory_id = l.id) AS product_count
+            FROM laboratories l
+            ORDER BY l.is_active DESC, l.name ASC
+            """).query().listOfRows();
+    }
+
+    @Transactional
+    public Map<String, Object> createLaboratory(String code, String name, String shortName, Long userId) {
+        String cleanCode = code != null ? code.trim().toUpperCase() : "";
+        if (cleanCode.isBlank() || cleanCode.length() > 20) {
+            throw new BusinessException("El código del laboratorio es obligatorio (máximo 20 caracteres).");
+        }
+        String cleanName = name != null ? name.trim().toUpperCase() : "";
+        if (cleanName.isBlank()) {
+            throw new BusinessException("El nombre del laboratorio es obligatorio.");
+        }
+        String rawShort = blankToNull(shortName);
+        String cleanShort = rawShort != null ? rawShort.toUpperCase() : null;
+
+        Long dupCode = jdbc.sql("SELECT COUNT(*) FROM laboratories WHERE LOWER(code) = LOWER(:code)")
+                .param("code", cleanCode).query(Long.class).single();
+        if (dupCode > 0) {
+            throw new BusinessException("Ya existe un laboratorio con el código '" + cleanCode + "'.");
+        }
+
+        Long dupName = jdbc.sql("SELECT COUNT(*) FROM laboratories WHERE LOWER(name) = LOWER(:name)")
+                .param("name", cleanName).query(Long.class).single();
+        if (dupName > 0) {
+            throw new BusinessException("Ya existe un laboratorio con el nombre '" + cleanName + "'.");
+        }
+
+        Long id = jdbc.sql("""
+            INSERT INTO laboratories (code, name, short_name, is_active)
+            VALUES (:code, :name, :shortName, TRUE)
+            RETURNING id
+            """)
+                .param("code", cleanCode)
+                .param("name", cleanName)
+                .param("shortName", cleanShort)
+                .query(Long.class)
+                .single();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "LABORATORY_CREATED",
+                "laboratories",
+                id,
+                null,
+                Map.of("code", cleanCode, "name", cleanName)
+        );
+
+        return Map.of("id", id, "code", cleanCode, "name", cleanName, "status", "CREATED");
+    }
+
+    @Transactional
+    public Map<String, Object> updateLaboratory(Long id, String code, String name, String shortName, Boolean isActive, Long userId) {
+        Map<String, Object> cur = jdbc.sql("""
+            SELECT id, code, name, short_name, is_active
+            FROM laboratories
+            WHERE id = :id
+            FOR UPDATE
+            """)
+                .param("id", id)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Laboratorio no encontrado: #" + id));
+
+        String nextCode = (code != null && !code.isBlank())
+                ? code.trim().toUpperCase()
+                : String.valueOf(cur.get("code"));
+        if (nextCode.length() > 20) {
+            throw new BusinessException("El código del laboratorio no puede superar los 20 caracteres.");
+        }
+        Long dupCode = jdbc.sql("SELECT COUNT(*) FROM laboratories WHERE LOWER(code) = LOWER(:code) AND id <> :id")
+                .param("code", nextCode)
+                .param("id", id)
+                .query(Long.class)
+                .single();
+        if (dupCode > 0) {
+            throw new BusinessException("Ya existe otro laboratorio con el código '" + nextCode + "'.");
+        }
+
+        String nextName = (name != null && !name.isBlank())
+                ? name.trim().toUpperCase()
+                : String.valueOf(cur.get("name"));
+        Long dupName = jdbc.sql("SELECT COUNT(*) FROM laboratories WHERE LOWER(name) = LOWER(:name) AND id <> :id")
+                .param("name", nextName)
+                .param("id", id)
+                .query(Long.class)
+                .single();
+        if (dupName > 0) {
+            throw new BusinessException("Ya existe otro laboratorio con el nombre '" + nextName + "'.");
+        }
+
+        String rawShort = blankToNull(shortName);
+        String nextShort = rawShort != null ? rawShort.toUpperCase() : null;
+        boolean nextActive = isActive != null ? isActive : Boolean.TRUE.equals(cur.get("is_active"));
+
+        jdbc.sql("""
+            UPDATE laboratories
+            SET code = :code,
+                name = :name,
+                short_name = :shortName,
+                is_active = :active
+            WHERE id = :id
+            """)
+                .param("code", nextCode)
+                .param("name", nextName)
+                .param("shortName", nextShort)
+                .param("active", nextActive)
+                .param("id", id)
+                .update();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "LABORATORY_UPDATED",
+                "laboratories",
+                id,
+                Map.of("code", cur.get("code"), "name", cur.get("name"), "isActive", cur.get("is_active")),
+                Map.of("code", nextCode, "name", nextName, "isActive", nextActive)
+        );
+
+        return Map.of("id", id, "code", nextCode, "name", nextName, "isActive", nextActive, "status", "UPDATED");
+    }
+
+    public List<Map<String, Object>> listTherapeuticActions() {
+        return jdbc.sql("""
+            SELECT ta.id, ta.name, ta.description,
+                   (SELECT COUNT(*) FROM products p WHERE p.therapeutic_action_id = ta.id) AS product_count
+            FROM therapeutic_actions ta
+            ORDER BY ta.name ASC
+            """).query().listOfRows();
+    }
+
+    @Transactional
+    public Map<String, Object> createTherapeuticAction(String name, String description, Long userId) {
+        String cleanName = name != null ? name.trim().toUpperCase() : "";
+        if (cleanName.isBlank()) {
+            throw new BusinessException("El nombre de la acción terapéutica es obligatorio.");
+        }
+        String cleanDesc = blankToNull(description);
+
+        Long dup = jdbc.sql("SELECT COUNT(*) FROM therapeutic_actions WHERE LOWER(name) = LOWER(:name)")
+                .param("name", cleanName).query(Long.class).single();
+        if (dup > 0) {
+            throw new BusinessException("Ya existe una acción terapéutica con el nombre '" + cleanName + "'.");
+        }
+
+        Long id = jdbc.sql("""
+            INSERT INTO therapeutic_actions (name, description)
+            VALUES (:name, :desc)
+            RETURNING id
+            """)
+                .param("name", cleanName)
+                .param("desc", cleanDesc)
+                .query(Long.class)
+                .single();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "THERAPEUTIC_ACTION_CREATED",
+                "therapeutic_actions",
+                id,
+                null,
+                Map.of("name", cleanName)
+        );
+
+        return Map.of("id", id, "name", cleanName, "status", "CREATED");
+    }
+
+    @Transactional
+    public Map<String, Object> updateTherapeuticAction(Long id, String name, String description, Long userId) {
+        Map<String, Object> cur = jdbc.sql("""
+            SELECT id, name, description
+            FROM therapeutic_actions
+            WHERE id = :id
+            FOR UPDATE
+            """)
+                .param("id", id)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Acción terapéutica no encontrada: #" + id));
+
+        String nextName = name != null ? name.trim().toUpperCase() : "";
+        if (nextName.isBlank()) {
+            throw new BusinessException("El nombre de la acción terapéutica es obligatorio.");
+        }
+        Long dup = jdbc.sql("SELECT COUNT(*) FROM therapeutic_actions WHERE LOWER(name) = LOWER(:name) AND id <> :id")
+                .param("name", nextName)
+                .param("id", id)
+                .query(Long.class)
+                .single();
+        if (dup > 0) {
+            throw new BusinessException("Ya existe otra acción terapéutica con el nombre '" + nextName + "'.");
+        }
+
+        String nextDesc = blankToNull(description);
+        jdbc.sql("""
+            UPDATE therapeutic_actions
+            SET name = :name,
+                description = :desc
+            WHERE id = :id
+            """)
+                .param("name", nextName)
+                .param("desc", nextDesc)
+                .param("id", id)
+                .update();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "THERAPEUTIC_ACTION_UPDATED",
+                "therapeutic_actions",
+                id,
+                Map.of("name", cur.get("name")),
+                Map.of("name", nextName)
+        );
+
+        return Map.of("id", id, "name", nextName, "status", "UPDATED");
+    }
+
+    public List<Map<String, Object>> listActiveIngredients() {
+        return jdbc.sql("""
+            SELECT ai.id, ai.name, ai.description,
+                   (SELECT COUNT(*) FROM product_active_ingredients pai WHERE pai.active_ingredient_id = ai.id) AS product_count
+            FROM active_ingredients ai
+            ORDER BY ai.name ASC
+            """).query().listOfRows();
+    }
+
+    @Transactional
+    public Map<String, Object> createActiveIngredient(String name, String description, Long userId) {
+        String cleanName = name != null ? name.trim().toUpperCase() : "";
+        if (cleanName.isBlank()) {
+            throw new BusinessException("El nombre del principio activo (DCI) es obligatorio.");
+        }
+        String cleanDesc = blankToNull(description);
+
+        Long dup = jdbc.sql("SELECT COUNT(*) FROM active_ingredients WHERE LOWER(name) = LOWER(:name)")
+                .param("name", cleanName).query(Long.class).single();
+        if (dup > 0) {
+            throw new BusinessException("Ya existe un principio activo (DCI) con el nombre '" + cleanName + "'.");
+        }
+
+        Long id = jdbc.sql("""
+            INSERT INTO active_ingredients (name, description)
+            VALUES (:name, :desc)
+            RETURNING id
+            """)
+                .param("name", cleanName)
+                .param("desc", cleanDesc)
+                .query(Long.class)
+                .single();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "ACTIVE_INGREDIENT_CREATED",
+                "active_ingredients",
+                id,
+                null,
+                Map.of("name", cleanName)
+        );
+
+        return Map.of("id", id, "name", cleanName, "status", "CREATED");
+    }
+
+    @Transactional
+    public Map<String, Object> updateActiveIngredient(Long id, String name, String description, Long userId) {
+        Map<String, Object> cur = jdbc.sql("""
+            SELECT id, name, description
+            FROM active_ingredients
+            WHERE id = :id
+            FOR UPDATE
+            """)
+                .param("id", id)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Principio activo (DCI) no encontrado: #" + id));
+
+        String nextName = name != null ? name.trim().toUpperCase() : "";
+        if (nextName.isBlank()) {
+            throw new BusinessException("El nombre del principio activo (DCI) es obligatorio.");
+        }
+        Long dup = jdbc.sql("SELECT COUNT(*) FROM active_ingredients WHERE LOWER(name) = LOWER(:name) AND id <> :id")
+                .param("name", nextName)
+                .param("id", id)
+                .query(Long.class)
+                .single();
+        if (dup > 0) {
+            throw new BusinessException("Ya existe otro principio activo (DCI) con el nombre '" + nextName + "'.");
+        }
+
+        String nextDesc = blankToNull(description);
+        jdbc.sql("""
+            UPDATE active_ingredients
+            SET name = :name,
+                description = :desc
+            WHERE id = :id
+            """)
+                .param("name", nextName)
+                .param("desc", nextDesc)
+                .param("id", id)
+                .update();
+
+        Long effectiveUser = userId != null ? userId : 1L;
+        auditService.recordAudit(
+                effectiveUser,
+                effectiveUser,
+                "ACTIVE_INGREDIENT_UPDATED",
+                "active_ingredients",
+                id,
+                Map.of("name", cur.get("name")),
+                Map.of("name", nextName)
+        );
+
+        return Map.of("id", id, "name", nextName, "status", "UPDATED");
     }
 
     public record CreatePresentationReq(Long unitId, Integer factorBase, BigDecimal priceInclIgv, Boolean isDefaultSale, String barcode) {}
@@ -673,5 +1011,9 @@ public class CatalogService {
         );
 
         return Map.of("id", presId, "productId", productId, "status", "CREATED");
+    }
+
+    private static String blankToNull(String val) {
+        return (val == null || val.isBlank()) ? null : val.trim();
     }
 }

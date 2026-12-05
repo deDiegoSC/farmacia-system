@@ -59,8 +59,8 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
     if (!product) return;
     setEditProdForm({
       name: product.name || '',
-      laboratoryId: product.laboratoryId || masters.laboratories[0]?.id || 1,
-      therapeuticActionId: product.therapeuticActionId || masters.therapeuticActions[0]?.id || 1,
+      laboratoryId: product.laboratoryId || masters.laboratories[0]?.id || 0,
+      therapeuticActionId: product.therapeuticActionId || masters.therapeuticActions[0]?.id || 0,
       allowFraction: Boolean(product.allowFraction),
       maxDiscountPct: String(product.maxDiscountPct ?? 0),
       incentivePerPack: String(product.incentivePerPack ?? 0),
@@ -593,6 +593,7 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
                 onChange={(e) => setEditProdForm((f) => ({ ...f, laboratoryId: Number(e.target.value) }))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
               >
+                <option value={0}>-- Sin asignar --</option>
                 {masters.laboratories.map((l: any) => (
                   <option key={l.id} value={l.id}>
                     {l.name}
@@ -608,6 +609,7 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
                 onChange={(e) => setEditProdForm((f) => ({ ...f, therapeuticActionId: Number(e.target.value) }))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
               >
+                <option value={0}>-- Sin asignar --</option>
                 {masters.therapeuticActions.map((t: any) => (
                   <option key={t.id} value={t.id}>
                     {t.name}

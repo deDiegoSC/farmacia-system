@@ -63,6 +63,15 @@ class AdminAndOpenApiIntegrationTest {
         return jwtTokenService.generateAccessToken(cashier);
     }
 
+    private String qfToken() {
+        AuthenticatedUser qf = new AuthenticatedUser(
+                2L, "qf", "Q.F. Director Tecnico", "40000002", 1L,
+                List.of("QF"),
+                List.of("CATALOG_READ", "CATALOG_WRITE", "POS_SELL", "REPORTS_VIEW")
+        );
+        return jwtTokenService.generateAccessToken(qf);
+    }
+
     @Test
     void openApiDocsAndV1CatalogEndpointsAreAccessible() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
@@ -380,5 +389,224 @@ class AdminAndOpenApiIntegrationTest {
                         "ProdUniqueJwtSecretKeyGeneratedExternally2026!@#$%",
                         prodEnv)
         );
+    }
+
+    @Test
+    void pharmaMastersCrudSupportsCreateListUpdateRbacAndAudit() throws Exception {
+        String cashier = cashierToken();
+        String qf = qfToken();
+        String admin = adminToken();
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
+
+        // 1. CAJERO sin CATALOG_WRITE ni USERS_ADMIN recibe 403 Forbidden
+        mockMvc.perform(post("/api/v1/catalog/laboratories")
+                        .header("Authorization", "Bearer " + cashier)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", "LAB" + suffix,
+                                "name", "LABORATORIO BLOQUEADO " + suffix
+                        ))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/catalog/therapeutic-actions")
+                        .header("Authorization", "Bearer " + cashier)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "ACCION BLOQUEADA " + suffix
+                        ))))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/catalog/active-ingredients")
+                        .header("Authorization", "Bearer " + cashier)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "DCI BLOQUEADO " + suffix
+                        ))))
+                .andExpect(status().isForbidden());
+
+        // 2. QF puede crear, listar y editar Laboratorios, Acciones Terapeuticas y Principios Activos
+        String labCode = "LB" + suffix;
+        String labName = "LAB PRUEBA " + suffix;
+        String labJson = mockMvc.perform(post("/api/v1/catalog/laboratories")
+                        .header("Authorization", "Bearer " + qf)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", labCode.toLowerCase(),
+                                "name", labName.toLowerCase(),
+                                "shortName", "LBP " + suffix
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(labCode))
+                .andExpect(jsonPath("$.status").value("CREATED"))
+                .andReturn().getResponse().getContentAsString();
+        Long labId = ((Number) objectMapper.readValue(labJson, Map.class).get("id")).longValue();
+
+        // Duplicado de codigo de laboratorio -> 400 Bad Request
+        mockMvc.perform(post("/api/v1/catalog/laboratories")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", labCode,
+                                "name", "OTRO NOMBRE " + suffix
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // Desactivar laboratorio: desaparece de /masters pero sigue visible en /laboratories
+        String editedLabName = "LAB EDITADO " + suffix;
+        mockMvc.perform(put("/api/v1/catalog/laboratories/" + labId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", labCode,
+                                "name", editedLabName,
+                                "shortName", "LEDIT",
+                                "isActive", false
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isActive").value(false))
+                .andExpect(jsonPath("$.status").value("UPDATED"));
+
+        String mastersInactive = mockMvc.perform(get("/api/v1/catalog/masters")
+                        .header("Authorization", "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertFalse(mastersInactive.contains(editedLabName));
+
+        String listLabsJson = mockMvc.perform(get("/api/v1/catalog/laboratories")
+                        .header("Authorization", "Bearer " + qf))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(listLabsJson.contains(editedLabName));
+
+        // Reactivar laboratorio
+        mockMvc.perform(put("/api/v1/catalog/laboratories/" + labId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "code", labCode,
+                                "name", editedLabName,
+                                "shortName", "LEDIT",
+                                "isActive", true
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isActive").value(true));
+
+        String mastersActive = mockMvc.perform(get("/api/v1/catalog/masters")
+                        .header("Authorization", "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(mastersActive.contains(editedLabName));
+
+        // Accion Terapeutica
+        String taName = "ACCION TEST " + suffix;
+        String taJson = mockMvc.perform(post("/api/v1/catalog/therapeutic-actions")
+                        .header("Authorization", "Bearer " + qf)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", taName,
+                                "description", "Uso clinico de prueba"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CREATED"))
+                .andReturn().getResponse().getContentAsString();
+        Long taId = ((Number) objectMapper.readValue(taJson, Map.class).get("id")).longValue();
+
+        mockMvc.perform(post("/api/v1/catalog/therapeutic-actions")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", taName.toLowerCase(),
+                                "description", "Duplicado"
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        String taEdited = "ACCION EDITADA " + suffix;
+        mockMvc.perform(put("/api/v1/catalog/therapeutic-actions/" + taId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", taEdited,
+                                "description", "Descripcion actualizada"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value(taEdited));
+
+        String listTa = mockMvc.perform(get("/api/v1/catalog/therapeutic-actions")
+                        .header("Authorization", "Bearer " + qf))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(listTa.contains(taEdited));
+
+        // Principio Activo / DCI
+        String dciName = "DCI TEST " + suffix;
+        String dciJson = mockMvc.perform(post("/api/v1/catalog/active-ingredients")
+                        .header("Authorization", "Bearer " + qf)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", dciName,
+                                "description", "Molecula de prueba"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CREATED"))
+                .andReturn().getResponse().getContentAsString();
+        Long dciId = ((Number) objectMapper.readValue(dciJson, Map.class).get("id")).longValue();
+
+        mockMvc.perform(post("/api/v1/catalog/active-ingredients")
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", dciName.toLowerCase(),
+                                "description", "Duplicado"
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        String dciEdited = "DCI EDITADO " + suffix;
+        mockMvc.perform(put("/api/v1/catalog/active-ingredients/" + dciId)
+                        .header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", dciEdited,
+                                "description", "Descripcion DCI actualizada"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value(dciEdited));
+
+        String listDci = mockMvc.perform(get("/api/v1/catalog/active-ingredients")
+                        .header("Authorization", "Bearer " + qf))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(listDci.contains(dciEdited));
+
+        // 3. Producto sin laboratorio ni accion terapeutica (produccion sin seed previo)
+        mockMvc.perform(post("/api/v1/catalog/products")
+                        .header("Authorization", "Bearer " + qf)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "sku", "PROD-NULL-" + suffix,
+                                "name", "PRODUCTO SIN MAESTROS " + suffix,
+                                "baseUnitId", 1,
+                                "taxTypeCode", "GRAVADO",
+                                "presentations", List.of(Map.of(
+                                        "unitId", 1,
+                                        "factorBase", 1,
+                                        "priceInclIgv", 5.50,
+                                        "isDefaultSale", true
+                                ))
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CREATED"));
+
+        // 4. Auditoria en BD
+        Long auditCount = jdbc.sql("""
+            SELECT COUNT(*) FROM audit_log
+            WHERE action IN ('LABORATORY_CREATED', 'LABORATORY_UPDATED', 'THERAPEUTIC_ACTION_CREATED', 'ACTIVE_INGREDIENT_CREATED')
+              AND entity_id IN (:labId, :taId, :dciId)
+            """)
+                .param("labId", labId)
+                .param("taId", taId)
+                .param("dciId", dciId)
+                .query(Long.class)
+                .single();
+        assertTrue(auditCount >= 4L);
     }
 }

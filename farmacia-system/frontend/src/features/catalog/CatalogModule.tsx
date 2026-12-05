@@ -1,16 +1,28 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Plus, Search } from 'lucide-react';
+import { Database, ExternalLink, Package, Plus, Search } from 'lucide-react';
 import { formatPEN, Modal, PsychotropicBadge, StockBadge } from '../../components/ui/DesignSystem';
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
 import { parseJsonSafe } from '../../core/utils/uuid';
 import { Product } from '../../types/pharmacy';
+import PharmaMastersPanel from './PharmaMastersPanel';
 
-export default function CatalogModule({ windowId }: MdiModuleProps) {
+type CatalogTab = 'PRODUCTS' | 'MASTERS';
+
+export default function CatalogModule({ windowId, params }: MdiModuleProps) {
   const { warehouseId, dataVersion, masters, hasPermission, broadcastDataChange, notify } = useAppShared();
   const { openModule, setMeta } = useMdiWindow(windowId);
   const canWriteCatalog = hasPermission('CATALOG_WRITE');
+  const [activeTab, setActiveTab] = useState<CatalogTab>(() =>
+    params?.initialTab === 'MASTERS' ? 'MASTERS' : 'PRODUCTS',
+  );
+
+  useEffect(() => {
+    if (params?.initialTab === 'MASTERS' || params?.initialTab === 'PRODUCTS') {
+      setActiveTab(params.initialTab);
+    }
+  }, [params?.initialTab, params?._navTs]);
   const [showNewModal, setShowNewModal] = useState(false);
   const [creatingProduct, setCreatingProduct] = useState(false);
   const [newProd, setNewProd] = useState({
@@ -39,9 +51,9 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
     setNewProd({
       sku: '',
       name: '',
-      laboratoryId: masters.laboratories[0]?.id || 1,
-      therapeuticActionId: masters.therapeuticActions[0]?.id || 1,
-      pharmaceuticalFormId: masters.pharmaceuticalForms[0]?.id || 1,
+      laboratoryId: masters.laboratories[0]?.id || 0,
+      therapeuticActionId: masters.therapeuticActions[0]?.id || 0,
+      pharmaceuticalFormId: masters.pharmaceuticalForms[0]?.id || 0,
       baseUnitId: masters.units[0]?.id || 1,
       allowFraction: true,
       taxTypeCode: masters.taxTypes?.[0]?.code || 'GRAVADO',
@@ -74,9 +86,9 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
         body: JSON.stringify({
           sku: newProd.sku.trim(),
           name: newProd.name.trim(),
-          laboratoryId: Number(newProd.laboratoryId),
-          therapeuticActionId: Number(newProd.therapeuticActionId),
-          pharmaceuticalFormId: Number(newProd.pharmaceuticalFormId),
+          laboratoryId: Number(newProd.laboratoryId) > 0 ? Number(newProd.laboratoryId) : null,
+          therapeuticActionId: Number(newProd.therapeuticActionId) > 0 ? Number(newProd.therapeuticActionId) : null,
+          pharmaceuticalFormId: Number(newProd.pharmaceuticalFormId) > 0 ? Number(newProd.pharmaceuticalFormId) : null,
           baseUnitId: Number(newProd.baseUnitId),
           allowFraction: newProd.allowFraction,
           taxTypeCode: newProd.taxTypeCode,
@@ -154,8 +166,47 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
     });
   };
 
+  const mastersCount =
+    (masters.laboratories?.length || 0) +
+    (masters.therapeuticActions?.length || 0) +
+    (masters.activeIngredients?.length || 0);
+  const missingBasicMasters =
+    masters.laboratories.length === 0 ||
+    masters.therapeuticActions.length === 0 ||
+    masters.activeIngredients.length === 0;
+
   return (
-    <div className="h-full overflow-y-auto p-3">
+    <div className="h-full overflow-y-auto p-3 space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('PRODUCTS')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+            activeTab === 'PRODUCTS'
+              ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
+              : 'bg-white dark:bg-slate-900 border-[var(--surface-border)] text-slate-700 dark:text-slate-200 hover:bg-[var(--surface-tint)]'
+          }`}
+        >
+          <Package className="w-3.5 h-3.5" aria-hidden="true" />
+          Productos ({products.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('MASTERS')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
+            activeTab === 'MASTERS'
+              ? 'bg-brand-600 text-white border-brand-600 shadow-sm'
+              : 'bg-white dark:bg-slate-900 border-[var(--surface-border)] text-slate-700 dark:text-slate-200 hover:bg-[var(--surface-tint)]'
+          }`}
+        >
+          <Database className="w-3.5 h-3.5" aria-hidden="true" />
+          Maestros Farmacéuticos ({mastersCount})
+        </button>
+      </div>
+
+      {activeTab === 'MASTERS' ? (
+        <PharmaMastersPanel />
+      ) : (
       <div className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-4 text-xs shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -211,6 +262,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                       onChange={(e) => setNewProd((p) => ({ ...p, laboratoryId: Number(e.target.value) }))}
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
                     >
+                      <option value={0}>-- Sin asignar --</option>
                       {masters.laboratories.map((l: any) => (
                         <option key={l.id} value={l.id}>
                           {l.name}
@@ -225,6 +277,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                       onChange={(e) => setNewProd((p) => ({ ...p, therapeuticActionId: Number(e.target.value) }))}
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
                     >
+                      <option value={0}>-- Sin asignar --</option>
                       {masters.therapeuticActions.map((t: any) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
@@ -239,6 +292,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                       onChange={(e) => setNewProd((p) => ({ ...p, pharmaceuticalFormId: Number(e.target.value) }))}
                       className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
                     >
+                      <option value={0}>-- Sin asignar --</option>
                       {masters.pharmaceuticalForms.map((f: any) => (
                         <option key={f.id} value={f.id}>
                           {f.name}
@@ -247,6 +301,23 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
                     </select>
                   </div>
                 </div>
+                {missingBasicMasters && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                    <span>
+                      Faltan maestros farmacéuticos por registrar (Laboratorios, Acciones Terapéuticas o DCI).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewModal(false);
+                        setActiveTab('MASTERS');
+                      }}
+                      className="rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold px-2.5 py-1"
+                    >
+                      Gestionar Maestros
+                    </button>
+                  </div>
+                )}
                 <div className="grid grid-cols-4 gap-2">
                   <div>
                     <label className="block font-semibold mb-1">Unidad Base</label>
@@ -479,6 +550,7 @@ export default function CatalogModule({ windowId }: MdiModuleProps) {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }
