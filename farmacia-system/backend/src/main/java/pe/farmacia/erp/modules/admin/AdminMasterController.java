@@ -169,6 +169,7 @@ public class AdminMasterController {
     ) {}
 
     public record UpdateUserReq(
+            String username,
             String fullName,
             String dni,
             String email,
@@ -203,7 +204,7 @@ public class AdminMasterController {
             @RequestBody UpdateUserReq req
     ) {
         return adminService.updateUser(
-                userId, req.fullName(), req.dni(), req.email(),
+                userId, req.username(), req.fullName(), req.dni(), req.email(),
                 req.isActive(), req.newPassword(), req.newSupervisorPin(),
                 req.unlockAccount(), req.roles(), admin != null ? admin.id() : 1L
         );

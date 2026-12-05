@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Image as ImageIcon,
@@ -22,12 +22,13 @@ import {
   PatternId,
   THEME_PRESETS,
 } from '../../core/theme/userAppearance';
+import MyProfilePanel from './components/MyProfilePanel';
 import RegistersSeriesAdminPanel from './components/RegistersSeriesAdminPanel';
 import SunatAdminPanel from './components/SunatAdminPanel';
 import SuppliersAdminPanel from './components/SuppliersAdminPanel';
 import UsersAdminPanel from './components/UsersAdminPanel';
 
-type SettingsTab = 'APPEARANCE' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS';
+type SettingsTab = 'APPEARANCE' | 'PROFILE' | 'SUNAT' | 'SUPPLIERS' | 'REGISTERS' | 'USERS';
 
 const PATTERNS: Array<{ id: PatternId; name: string; desc: string; previewClass: string }> = [
   {
@@ -50,7 +51,7 @@ const PATTERNS: Array<{ id: PatternId; name: string; desc: string; previewClass:
   },
 ];
 
-export default function SettingsModule(_props: MdiModuleProps) {
+export default function SettingsModule({ params }: MdiModuleProps) {
   const {
     appearance,
     updateAppearance,
@@ -62,7 +63,23 @@ export default function SettingsModule(_props: MdiModuleProps) {
     notify,
   } = useAppShared();
   const isAdmin = hasPermission('USERS_ADMIN');
-  const [activeTab, setActiveTab] = useState<SettingsTab>('APPEARANCE');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    const req = String(params?.initialTab || '');
+    if (req === 'PROFILE') return 'PROFILE';
+    if (isAdmin && (req === 'SUNAT' || req === 'SUPPLIERS' || req === 'REGISTERS' || req === 'USERS')) {
+      return req;
+    }
+    return 'APPEARANCE';
+  });
+
+  useEffect(() => {
+    const req = String(params?.initialTab || '');
+    if (req === 'PROFILE' || req === 'APPEARANCE') {
+      setActiveTab(req);
+    } else if (isAdmin && (req === 'SUNAT' || req === 'SUPPLIERS' || req === 'REGISTERS' || req === 'USERS')) {
+      setActiveTab(req);
+    }
+  }, [params?.initialTab, isAdmin]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [urlDraft, setUrlDraft] = useState<string>(
@@ -137,17 +154,19 @@ export default function SettingsModule(_props: MdiModuleProps) {
           </button>
         </div>
 
-        {isAdmin && (
-          <div className="flex flex-wrap gap-2">
-            {(
-              [
-                { key: 'APPEARANCE', label: 'Apariencia y Preferencias' },
-                { key: 'SUNAT', label: 'Facturación SUNAT & Certificado' },
-                { key: 'SUPPLIERS', label: 'Proveedores' },
-                { key: 'REGISTERS', label: 'Cajas y Series' },
-                { key: 'USERS', label: 'Usuarios y Roles' },
-              ] as const
-            ).map((t) => (
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              { key: 'APPEARANCE', label: 'Apariencia y Preferencias', adminOnly: false },
+              { key: 'PROFILE', label: 'Mi Perfil y Contraseña', adminOnly: false },
+              { key: 'SUNAT', label: 'Facturación SUNAT & Certificado', adminOnly: true },
+              { key: 'SUPPLIERS', label: 'Proveedores', adminOnly: true },
+              { key: 'REGISTERS', label: 'Cajas y Series', adminOnly: true },
+              { key: 'USERS', label: 'Usuarios y Roles', adminOnly: true },
+            ] as const
+          )
+            .filter((t) => !t.adminOnly || isAdmin)
+            .map((t) => (
               <button
                 key={t.key}
                 type="button"
@@ -161,9 +180,9 @@ export default function SettingsModule(_props: MdiModuleProps) {
                 {t.label}
               </button>
             ))}
-          </div>
-        )}
+        </div>
 
+        {activeTab === 'PROFILE' && <MyProfilePanel />}
         {isAdmin && activeTab === 'SUNAT' && <SunatAdminPanel />}
         {isAdmin && activeTab === 'SUPPLIERS' && <SuppliersAdminPanel />}
         {isAdmin && activeTab === 'REGISTERS' && <RegistersSeriesAdminPanel />}

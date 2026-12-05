@@ -328,6 +328,138 @@ public class AuthService {
         return Map.of("userId", targetUserId, "roles", roleCodes, "status", "UPDATED");
     }
 
+    public Map<String, Object> getMyProfile(Long userId) {
+        Map<String, Object> row = jdbc.sql("""
+            SELECT id, username, full_name, dni, email,
+                   (supervisor_pin_hash IS NOT NULL) AS has_supervisor_pin
+            FROM users
+            WHERE id = :id
+            """)
+                .param("id", userId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Usuario no encontrado."));
+
+        List<String> roles = jdbc.sql("""
+            SELECT r.code
+            FROM user_roles ur
+            JOIN roles r ON r.id = ur.role_id
+            WHERE ur.user_id = :id
+            ORDER BY r.id ASC
+            """)
+                .param("id", userId)
+                .query(String.class)
+                .list();
+
+        Map<String, Object> res = new LinkedHashMap<>(row);
+        res.put("roles", roles);
+        return res;
+    }
+
+    @Transactional
+    public Map<String, Object> updateMyProfile(
+            Long userId,
+            String username,
+            String fullName,
+            String dni,
+            String email,
+            String currentPassword,
+            String newPassword
+    ) {
+        Map<String, Object> cur = jdbc.sql("""
+            SELECT id, username, full_name, dni, email, password_hash
+            FROM users
+            WHERE id = :id
+            FOR UPDATE
+            """)
+                .param("id", userId)
+                .query()
+                .listOfRows()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new BusinessException("Usuario no encontrado."));
+
+        String curUsername = String.valueOf(cur.get("username"));
+        String nextUsername = curUsername;
+        if (username != null && !username.isBlank()) {
+            String candidate = username.trim().toLowerCase();
+            if (!candidate.matches("^[a-z0-9._-]{3,50}$")) {
+                throw new BusinessException("El username debe tener entre 3 y 50 caracteres (letras minúsculas, números, punto, guion o guion bajo).");
+            }
+            if (!candidate.equalsIgnoreCase(curUsername)) {
+                Long dup = jdbc.sql("SELECT COUNT(*) FROM users WHERE LOWER(username) = :u AND id <> :id")
+                        .param("u", candidate)
+                        .param("id", userId)
+                        .query(Long.class)
+                        .single();
+                if (dup > 0) {
+                    throw new BusinessException("El username '" + candidate + "' ya está en uso.");
+                }
+            }
+            nextUsername = candidate;
+        }
+
+        String nextName = (fullName != null && !fullName.isBlank())
+                ? fullName.trim()
+                : String.valueOf(cur.get("full_name"));
+        String nextDni = (dni == null || dni.isBlank()) ? null : dni.trim();
+        String nextEmail = (email == null || email.isBlank()) ? null : email.trim();
+
+        jdbc.sql("""
+            UPDATE users
+            SET username = :u, full_name = :name, dni = :dni, email = :email
+            WHERE id = :id
+            """)
+                .param("u", nextUsername)
+                .param("name", nextName)
+                .param("dni", nextDni)
+                .param("email", nextEmail)
+                .param("id", userId)
+                .update();
+
+        boolean passwordChanged = false;
+        if (newPassword != null && !newPassword.isBlank()) {
+            if (currentPassword == null || currentPassword.isBlank()) {
+                throw new BusinessException("Debe ingresar su contraseña actual para cambiarla.");
+            }
+            String curHash = String.valueOf(cur.get("password_hash"));
+            if (!passwordEncoder.matches(currentPassword, curHash)) {
+                throw new BusinessException("La contraseña actual es incorrecta.");
+            }
+            if (newPassword.length() < 6) {
+                throw new BusinessException("La nueva contraseña debe tener al menos 6 caracteres.");
+            }
+            jdbc.sql("UPDATE users SET password_hash = :hash WHERE id = :id")
+                    .param("hash", passwordEncoder.encode(newPassword))
+                    .param("id", userId)
+                    .update();
+            passwordChanged = true;
+        }
+
+        auditService.recordAudit(
+                userId,
+                userId,
+                "PROFILE_UPDATED",
+                "users",
+                userId,
+                Map.of("username", curUsername, "fullName", String.valueOf(cur.get("full_name"))),
+                Map.of("username", nextUsername, "fullName", nextName, "passwordChanged", passwordChanged)
+        );
+
+        AuthenticatedUser updatedUser = loadActiveUserById(userId)
+                .orElseThrow(() -> new BusinessException("Usuario activo no encontrado."));
+        String accessToken = jwtService.generateAccessToken(updatedUser);
+
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("status", "UPDATED");
+        res.put("passwordChanged", passwordChanged);
+        res.put("user", updatedUser);
+        res.put("accessToken", accessToken);
+        return res;
+    }
+
     public Map<String, Object> getUserUiPreferences(Long userId) {
         Optional<String> rawOpt = jdbc.sql("SELECT ui_preferences::text FROM users WHERE id = :id")
                 .param("id", userId)

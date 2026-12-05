@@ -51,10 +51,37 @@ public class AuthController {
         return Map.of("status", "LOGGED_OUT");
     }
 
+    public record UpdateProfileReq(
+            String username,
+            String fullName,
+            String dni,
+            String email,
+            String currentPassword,
+            String newPassword
+    ) {}
+
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
     public AuthenticatedUser me(@AuthenticationPrincipal AuthenticatedUser user) {
         return user;
+    }
+
+    @GetMapping("/profile")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> getMyProfile(@AuthenticationPrincipal AuthenticatedUser user) {
+        return authService.getMyProfile(user.id());
+    }
+
+    @PutMapping("/profile")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> updateMyProfile(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestBody UpdateProfileReq req
+    ) {
+        return authService.updateMyProfile(
+                user.id(), req.username(), req.fullName(), req.dni(), req.email(),
+                req.currentPassword(), req.newPassword()
+        );
     }
 
     @GetMapping("/preferences")

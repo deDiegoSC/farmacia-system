@@ -341,6 +341,15 @@ public class AdminMasterService {
             Boolean isActive, String newPassword, String newSupervisorPin,
             Boolean unlockAccount, List<String> roleCodes, Long adminId
     ) {
+        return updateUser(targetUserId, null, fullName, dni, email, isActive, newPassword, newSupervisorPin, unlockAccount, roleCodes, adminId);
+    }
+
+    @Transactional
+    public Map<String, Object> updateUser(
+            Long targetUserId, String username, String fullName, String dni, String email,
+            Boolean isActive, String newPassword, String newSupervisorPin,
+            Boolean unlockAccount, List<String> roleCodes, Long adminId
+    ) {
         Map<String, Object> cur = jdbc.sql("SELECT id, username, full_name, is_active FROM users WHERE id = :id FOR UPDATE")
                 .param("id", targetUserId).query().listOfRows().stream().findFirst()
                 .orElseThrow(() -> new BusinessException("Usuario no encontrado: #" + targetUserId));
@@ -349,14 +358,35 @@ public class AdminMasterService {
             throw new BusinessException("No puede desactivar su propia cuenta de administrador activa.");
         }
 
+        String curUsername = String.valueOf(cur.get("username"));
+        String nextUsername = curUsername;
+        if (username != null && !username.isBlank()) {
+            String candidate = username.trim().toLowerCase();
+            if (!candidate.matches("^[a-z0-9._-]{3,50}$")) {
+                throw new BusinessException("El username debe tener entre 3 y 50 caracteres (letras minúsculas, números, punto, guion o guion bajo).");
+            }
+            if (!candidate.equalsIgnoreCase(curUsername)) {
+                Long dup = jdbc.sql("SELECT COUNT(*) FROM users WHERE LOWER(username) = :u AND id <> :id")
+                        .param("u", candidate)
+                        .param("id", targetUserId)
+                        .query(Long.class)
+                        .single();
+                if (dup > 0) {
+                    throw new BusinessException("El username '" + candidate + "' ya existe.");
+                }
+            }
+            nextUsername = candidate;
+        }
+
         String nextName = (fullName != null && !fullName.isBlank()) ? fullName.trim() : String.valueOf(cur.get("full_name"));
         boolean nextActive = isActive != null ? isActive : Boolean.TRUE.equals(cur.get("is_active"));
 
         jdbc.sql("""
             UPDATE users
-            SET full_name = :name, dni = :dni, email = :email, is_active = :active
+            SET username = :u, full_name = :name, dni = :dni, email = :email, is_active = :active
             WHERE id = :id
             """)
+                .param("u", nextUsername)
                 .param("name", nextName)
                 .param("dni", blankToNull(dni))
                 .param("email", blankToNull(email))
@@ -401,10 +431,10 @@ public class AdminMasterService {
         }
 
         auditService.recordAudit(adminId, adminId, "USER_UPDATED", "users", targetUserId,
-                Map.of("fullName", cur.get("full_name"), "isActive", cur.get("is_active")),
-                Map.of("fullName", nextName, "isActive", nextActive, "unlocked", Boolean.TRUE.equals(unlockAccount)));
+                Map.of("username", curUsername, "fullName", cur.get("full_name"), "isActive", cur.get("is_active")),
+                Map.of("username", nextUsername, "fullName", nextName, "isActive", nextActive, "unlocked", Boolean.TRUE.equals(unlockAccount)));
 
-        return Map.of("id", targetUserId, "status", "UPDATED");
+        return Map.of("id", targetUserId, "username", nextUsername, "status", "UPDATED");
     }
 
     private void assignRoles(Long userId, List<String> roleCodes) {

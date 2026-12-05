@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowLeftRight, Columns2, Maximize2, Minimize2, Minus, X } from 'lucide-react';
 import { getModule } from './moduleRegistry';
+import TabQuickSearch from './TabQuickSearch';
 import { useWindowManager } from './WindowManagerContext';
 
 export default function MdiTabBar() {
@@ -124,6 +125,7 @@ export default function MdiTabBar() {
 
       {/* Controles discretos de la ventana activa y Split View */}
       <div className="shrink-0 flex items-center gap-1 pb-1 text-[11px]">
+        <TabQuickSearch />
         {layoutMode === 'single' && activeWin && (
           <>
             <button

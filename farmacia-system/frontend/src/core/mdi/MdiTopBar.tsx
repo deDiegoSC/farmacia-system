@@ -225,8 +225,8 @@ export default function MdiTopBar() {
         {currentUser && (
           <button
             type="button"
-            onClick={() => openModule('settings')}
-            title="Ver mi perfil y preferencias"
+            onClick={() => openModule('settings', { forceNew: true, params: { initialTab: 'PROFILE' } })}
+            title="Editar mi perfil y contraseña"
             className="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-tint)] text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-brand-300"
           >
             <UserCheck className="w-3.5 h-3.5 text-brand-600 shrink-0" />

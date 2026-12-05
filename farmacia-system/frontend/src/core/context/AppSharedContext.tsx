@@ -49,6 +49,7 @@ interface AppSharedContextValue {
   hasAnyPermission: (perms?: string[]) => boolean;
   login: (username: string, password: string) => Promise<string | null>;
   logout: () => Promise<void>;
+  refreshCurrentUser: (user: AuthUser, accessToken?: string) => void;
   dataVersion: number;
   broadcastDataChange: () => void;
   bannerMsg: BannerMessage | null;
@@ -289,6 +290,18 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshCurrentUser = useCallback((user: AuthUser, accessToken?: string) => {
+    const stored = getStoredAuth();
+    if (stored) {
+      setStoredAuth({
+        ...stored,
+        accessToken: accessToken || stored.accessToken,
+        user,
+      });
+    }
+    setCurrentUser(user);
+  }, []);
+
   const hasPermission = useCallback(
     (perm: string): boolean => {
       if (!currentUser?.permissions) return false;
@@ -435,6 +448,7 @@ export function AppSharedProvider({ children }: { children: React.ReactNode }) {
         hasAnyPermission,
         login,
         logout,
+        refreshCurrentUser,
         dataVersion,
         broadcastDataChange,
         bannerMsg,

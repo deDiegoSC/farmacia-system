@@ -244,4 +244,103 @@ class AdminAndOpenApiIntegrationTest {
                 .param("uId", userId).query(Long.class).single();
         assertEquals(2L, roleCount);
     }
+
+    @Test
+    void usersCanUpdateOwnProfileAndPasswordAndAdminCanRenameUsers() throws Exception {
+        String token = adminToken();
+        String suffix = UUID.randomUUID().toString().substring(0, 6).toLowerCase();
+        String initialUname = "self_" + suffix;
+
+        String createdJson = mockMvc.perform(post("/api/v1/admin/users")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", initialUname,
+                                "fullName", "Usuario Autogestion",
+                                "dni", "42223344",
+                                "password", "ClaveInicial#1",
+                                "roles", List.of("VENDEDOR")
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        Long uid = ((Number) objectMapper.readValue(createdJson, Map.class).get("id")).longValue();
+
+        String loginJson = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", initialUname,
+                                "password", "ClaveInicial#1"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        String userToken = String.valueOf(objectMapper.readValue(loginJson, Map.class).get("accessToken"));
+
+        mockMvc.perform(get("/api/v1/auth/profile")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value(initialUname));
+
+        // Reject wrong current password
+        mockMvc.perform(put("/api/v1/auth/profile")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "renamed_" + suffix,
+                                "fullName", "Usuario Editado Propio",
+                                "currentPassword", "WrongPass",
+                                "newPassword", "ClaveNueva#2"
+                        ))))
+                .andExpect(status().isBadRequest());
+
+        // Succeed with valid currentPassword
+        String selfUname = "renamed_" + suffix;
+        mockMvc.perform(put("/api/v1/auth/profile")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", selfUname,
+                                "fullName", "Usuario Editado Propio",
+                                "dni", "42223345",
+                                "email", "self." + suffix + "@sosfar.pe",
+                                "currentPassword", "ClaveInicial#1",
+                                "newPassword", "ClaveNueva#2"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UPDATED"))
+                .andExpect(jsonPath("$.passwordChanged").value(true))
+                .andExpect(jsonPath("$.user.username").value(selfUname))
+                .andExpect(jsonPath("$.accessToken").isNotEmpty());
+
+        // Login with new self-updated username & password
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", selfUname,
+                                "password", "ClaveNueva#2"
+                        ))))
+                .andExpect(status().isOk());
+
+        // Admin edits username and password for that user
+        String adminUname = "adm_ren_" + suffix;
+        mockMvc.perform(put("/api/v1/admin/users/" + uid)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", adminUname,
+                                "fullName", "Renombrado Por Admin",
+                                "newPassword", "AdminReset#3",
+                                "isActive", true,
+                                "roles", List.of("CAJERO")
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.username").value(adminUname));
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", adminUname,
+                                "password", "AdminReset#3"
+                        ))))
+                .andExpect(status().isOk());
+    }
 }

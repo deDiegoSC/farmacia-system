@@ -5,7 +5,7 @@ import { useAppShared } from '../../../core/context/AppSharedContext';
 import { parseJsonSafe } from '../../../core/utils/uuid';
 
 export default function UsersAdminPanel() {
-  const { notify } = useAppShared();
+  const { notify, currentUser, refreshCurrentUser } = useAppShared();
   const [users, setUsers] = useState<any[]>([]);
   const [roles, setRoles] = useState<any[]>([]);
   const [modalOpen, setModalOpen] = useState<boolean>(false);
@@ -95,6 +95,7 @@ export default function UsersAdminPanel() {
       const method = editing ? 'PUT' : 'POST';
       const payload = editing
         ? {
+            username: form.username.trim().toLowerCase(),
             fullName: form.fullName,
             dni: form.dni,
             email: form.email,
@@ -105,7 +106,7 @@ export default function UsersAdminPanel() {
             roles: form.selectedRoles,
           }
         : {
-            username: form.username,
+            username: form.username.trim().toLowerCase(),
             fullName: form.fullName,
             dni: form.dni,
             email: form.email,
@@ -123,6 +124,12 @@ export default function UsersAdminPanel() {
       if (!res.ok) {
         notify('err', data.message || 'No se pudo guardar usuario.');
         return;
+      }
+      if (editing && currentUser && Number(editing.id) === Number(currentUser.id)) {
+        const meRes = await fetch('/api/v1/auth/me');
+        if (meRes.ok) {
+          refreshCurrentUser(await meRes.json());
+        }
       }
       notify('ok', editing ? `Usuario ${form.username} actualizado.` : `Usuario ${form.username} creado.`);
       setModalOpen(false);
@@ -202,11 +209,12 @@ export default function UsersAdminPanel() {
               <label className="block font-semibold mb-1">Username *</label>
               <input
                 value={form.username}
-                disabled={Boolean(editing)}
                 onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
                 required
+                minLength={3}
+                maxLength={50}
                 placeholder="cajero2"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono disabled:opacity-60"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 font-mono"
               />
             </div>
             <div>
