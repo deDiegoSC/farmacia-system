@@ -4,6 +4,7 @@ import { formatDatePE, formatPEN, Modal, SemaphoreBadge } from '../../components
 import { useAppShared } from '../../core/context/AppSharedContext';
 import { MdiModuleProps } from '../../core/mdi/types';
 import { useMdiWindow } from '../../core/mdi/WindowManagerContext';
+import DigemidCompliancePanel from './DigemidCompliancePanel';
 
 type ReportSubMode =
   | 'SEMAPHORE'
@@ -11,7 +12,8 @@ type ReportSubMode =
   | 'PSYCHOTROPICS'
   | 'BLIND_COUNT'
   | 'INVARIANTS'
-  | 'PROFITABILITY';
+  | 'PROFITABILITY'
+  | 'DIGEMID_COMPLIANCE';
 
 export default function ReportsModule({ windowId, params }: MdiModuleProps) {
   const { warehouseId, currentUser, masters, dataVersion, broadcastDataChange, notify } = useAppShared();
@@ -202,6 +204,7 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
       BLIND_COUNT: 'Conteo Ciego',
       INVARIANTS: 'Auditoría e Invariantes',
       PROFITABILITY: 'Rentabilidad y Comisiones',
+      DIGEMID_COMPLIANCE: 'Cumplimiento DIGEMID',
     };
     setMeta({ subtitle: modeLabels[repMode] });
   }, [physicalCounts, repMode, repOrderMode, setDirty, setMeta]);
@@ -302,6 +305,17 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
             }`}
           >
             6. Rentabilidad & Comisiones
+          </button>
+          <button
+            type="button"
+            onClick={() => setRepMode('DIGEMID_COMPLIANCE')}
+            className={`px-3 py-1.5 rounded-lg font-bold ${
+              repMode === 'DIGEMID_COMPLIANCE'
+                ? 'bg-brand-600 text-white'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            7. Cumplimiento DIGEMID
           </button>
         </div>
 
@@ -918,6 +932,8 @@ export default function ReportsModule({ windowId, params }: MdiModuleProps) {
           </div>
         </div>
       )}
+
+      {repMode === 'DIGEMID_COMPLIANCE' && <DigemidCompliancePanel />}
 
       {repMode === 'PROFITABILITY' && (
         <div className="space-y-4">

@@ -39,6 +39,7 @@ export default function CatalogModule({ windowId, params }: MdiModuleProps) {
     minStock: '10',
     shelfLocation: '',
     sanitaryRegistration: '',
+    digemidCode: '',
     isPsychotropic: false,
     requiresPrescription: false,
     defaultPriceInclIgv: '10.00',
@@ -62,6 +63,7 @@ export default function CatalogModule({ windowId, params }: MdiModuleProps) {
       minStock: '10',
       shelfLocation: '',
       sanitaryRegistration: '',
+      digemidCode: '',
       isPsychotropic: false,
       requiresPrescription: false,
       defaultPriceInclIgv: '10.00',
@@ -97,6 +99,7 @@ export default function CatalogModule({ windowId, params }: MdiModuleProps) {
           minStock: Number(newProd.minStock || 0),
           shelfLocation: newProd.shelfLocation.trim(),
           sanitaryRegistration: newProd.sanitaryRegistration.trim(),
+          digemidCode: newProd.digemidCode.trim() || null,
           isPsychotropic: newProd.isPsychotropic,
           requiresPrescription: newProd.requiresPrescription,
           presentations: [
@@ -417,7 +420,7 @@ export default function CatalogModule({ windowId, params }: MdiModuleProps) {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-3 gap-2">
                   <input
                     value={newProd.shelfLocation}
                     onChange={(e) => setNewProd((p) => ({ ...p, shelfLocation: e.target.value }))}
@@ -429,6 +432,13 @@ export default function CatalogModule({ windowId, params }: MdiModuleProps) {
                     onChange={(e) => setNewProd((p) => ({ ...p, sanitaryRegistration: e.target.value }))}
                     placeholder="Reg. Sanitario DIGEMID"
                     className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+                  />
+                  <input
+                    value={newProd.digemidCode}
+                    onChange={(e) => setNewProd((p) => ({ ...p, digemidCode: e.target.value }))}
+                    placeholder="Cód. Catálogo OPPF (DIGEMID)"
+                    maxLength={20}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-mono"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-5 pt-1">

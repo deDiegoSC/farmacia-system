@@ -62,6 +62,7 @@ public class CatalogService {
             Integer minStock,
             String shelfLocation,
             String sanitaryRegistration,
+            String digemidCode,
             Boolean isPsychotropic,
             Boolean requiresPrescription,
             Integer stockBase,
@@ -80,6 +81,7 @@ public class CatalogService {
                    p.max_discount_pct, p.incentive_per_pack, p.min_stock,
                    COALESCE(p.shelf_location, '') AS shelf_location,
                    COALESCE(p.sanitary_registration, '') AS sanitary_registration,
+                   COALESCE(p.digemid_code, '') AS digemid_code,
                    p.is_psychotropic, p.requires_prescription,
                    COALESCE((
                        SELECT SUM(ls.stock_base)
@@ -215,6 +217,7 @@ public class CatalogService {
                     ((Number) r.get("min_stock")).intValue(),
                     (String) r.get("shelf_location"),
                     (String) r.get("sanitary_registration"),
+                    (String) r.get("digemid_code"),
                     (Boolean) r.get("is_psychotropic"),
                     (Boolean) r.get("requires_prescription"),
                     ((Number) r.get("stock_base")).intValue(),
@@ -660,11 +663,36 @@ public class CatalogService {
             Integer minStock,
             String shelfLocation,
             String sanitaryRegistration,
+            String digemidCode,
             Boolean isPsychotropic,
             Boolean requiresPrescription,
             List<CreatePresentationReq> presentations,
             List<CreateIngredientReq> ingredients
-    ) {}
+    ) {
+        public CreateProductRequest(
+                String sku,
+                String name,
+                Long laboratoryId,
+                Long therapeuticActionId,
+                Long pharmaceuticalFormId,
+                Long baseUnitId,
+                Boolean allowFraction,
+                String taxTypeCode,
+                BigDecimal maxDiscountPct,
+                BigDecimal incentivePerPack,
+                Integer minStock,
+                String shelfLocation,
+                String sanitaryRegistration,
+                Boolean isPsychotropic,
+                Boolean requiresPrescription,
+                List<CreatePresentationReq> presentations,
+                List<CreateIngredientReq> ingredients
+        ) {
+            this(sku, name, laboratoryId, therapeuticActionId, pharmaceuticalFormId, baseUnitId, allowFraction,
+                    taxTypeCode, maxDiscountPct, incentivePerPack, minStock, shelfLocation, sanitaryRegistration,
+                    null, isPsychotropic, requiresPrescription, presentations, ingredients);
+        }
+    }
 
     public record UpdateProductRequest(
             String name,
@@ -677,10 +705,31 @@ public class CatalogService {
             Integer minStock,
             String shelfLocation,
             String sanitaryRegistration,
+            String digemidCode,
             Boolean isPsychotropic,
             Boolean requiresPrescription,
             Boolean isActive
-    ) {}
+    ) {
+        public UpdateProductRequest(
+                String name,
+                Long laboratoryId,
+                Long therapeuticActionId,
+                Long pharmaceuticalFormId,
+                Boolean allowFraction,
+                BigDecimal maxDiscountPct,
+                BigDecimal incentivePerPack,
+                Integer minStock,
+                String shelfLocation,
+                String sanitaryRegistration,
+                Boolean isPsychotropic,
+                Boolean requiresPrescription,
+                Boolean isActive
+        ) {
+            this(name, laboratoryId, therapeuticActionId, pharmaceuticalFormId, allowFraction, maxDiscountPct,
+                    incentivePerPack, minStock, shelfLocation, sanitaryRegistration, null,
+                    isPsychotropic, requiresPrescription, isActive);
+        }
+    }
 
     @Transactional
     public Long createProduct(CreateProductRequest req) {
@@ -696,15 +745,19 @@ public class CatalogService {
             throw new BusinessException("SKU y nombre del producto son obligatorios.");
         }
         Long effectiveUser = userId != null ? userId : 1L;
+        String cleanDigemid = blankToNull(req.digemidCode());
+        if (cleanDigemid != null) {
+            cleanDigemid = cleanDigemid.toUpperCase();
+        }
         Long productId = jdbc.sql("""
             INSERT INTO products (
                 sku, name, laboratory_id, therapeutic_action_id, pharmaceutical_form_id,
                 base_unit_id, allow_fraction, tax_type_code, max_discount_pct, incentive_per_pack,
-                min_stock, shelf_location, sanitary_registration, is_psychotropic, requires_prescription
+                min_stock, shelf_location, sanitary_registration, digemid_code, is_psychotropic, requires_prescription
             ) VALUES (
                 :sku, :name, :labId, :taId, :pfId,
                 :baseUnitId, :allowFraction, :taxTypeCode, :maxDiscount, :incentive,
-                :minStock, :shelf, :sanitary, :psycho, :prescription
+                :minStock, :shelf, :sanitary, :digemid, :psycho, :prescription
             ) RETURNING id
             """)
                 .param("sku", req.sku().trim().toUpperCase())
@@ -720,6 +773,7 @@ public class CatalogService {
                 .param("minStock", req.minStock() != null ? req.minStock() : 0)
                 .param("shelf", req.shelfLocation())
                 .param("sanitary", req.sanitaryRegistration())
+                .param("digemid", cleanDigemid)
                 .param("psycho", req.isPsychotropic() != null ? req.isPsychotropic() : false)
                 .param("prescription", req.requiresPrescription() != null ? req.requiresPrescription() : false)
                 .query(Long.class)
@@ -803,6 +857,7 @@ public class CatalogService {
                 min_stock = COALESCE(:minStock, min_stock),
                 shelf_location = COALESCE(:shelf, shelf_location),
                 sanitary_registration = COALESCE(:sanitary, sanitary_registration),
+                digemid_code = COALESCE(:digemid, digemid_code),
                 is_psychotropic = COALESCE(:psycho, is_psychotropic),
                 requires_prescription = COALESCE(:prescription, requires_prescription),
                 is_active = COALESCE(:active, is_active)
@@ -818,6 +873,7 @@ public class CatalogService {
                 .param("minStock", req.minStock())
                 .param("shelf", req.shelfLocation())
                 .param("sanitary", req.sanitaryRegistration())
+                .param("digemid", req.digemidCode() != null ? (req.digemidCode().isBlank() ? null : req.digemidCode().trim().toUpperCase()) : null)
                 .param("psycho", req.isPsychotropic())
                 .param("prescription", req.requiresPrescription())
                 .param("active", req.isActive())

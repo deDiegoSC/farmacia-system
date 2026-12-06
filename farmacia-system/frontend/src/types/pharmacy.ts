@@ -35,6 +35,7 @@ export interface Product {
   minStock: number;
   shelfLocation: string;
   sanitaryRegistration: string;
+  digemidCode?: string;
   isPsychotropic: boolean;
   requiresPrescription: boolean;
   stockBase: number;

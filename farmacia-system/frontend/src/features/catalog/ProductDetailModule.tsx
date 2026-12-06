@@ -41,6 +41,7 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
     minStock: '0',
     shelfLocation: '',
     sanitaryRegistration: '',
+    digemidCode: '',
     isPsychotropic: false,
     requiresPrescription: false,
   });
@@ -67,6 +68,7 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
       minStock: String(product.minStock ?? 0),
       shelfLocation: product.shelfLocation || '',
       sanitaryRegistration: product.sanitaryRegistration || '',
+      digemidCode: product.digemidCode || '',
       isPsychotropic: Boolean(product.isPsychotropic),
       requiresPrescription: Boolean(product.requiresPrescription),
     });
@@ -94,6 +96,7 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
           minStock: Number(editProdForm.minStock || 0),
           shelfLocation: editProdForm.shelfLocation.trim(),
           sanitaryRegistration: editProdForm.sanitaryRegistration.trim(),
+          digemidCode: editProdForm.digemidCode.trim(),
           isPsychotropic: editProdForm.isPsychotropic,
           requiresPrescription: editProdForm.requiresPrescription,
         }),
@@ -284,7 +287,8 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
           </p>
           <p className="text-slate-500 dark:text-slate-400">
             Laboratorio: <b>{product.laboratoryName}</b> • Anaquel: <b>{product.shelfLocation || '—'}</b>{' '}
-            • Reg. Sanitario: <b>{product.sanitaryRegistration || '—'}</b>
+            • Reg. Sanitario: <b>{product.sanitaryRegistration || '—'}</b> • Cód. DIGEMID (OPPF):{' '}
+            <b className="font-mono">{product.digemidCode || '—'}</b>
           </p>
         </div>
 
@@ -656,7 +660,7 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <div>
               <label htmlFor="edit-prod-shelf" className="block font-semibold mb-1">Ubicación Anaquel</label>
               <input
@@ -673,6 +677,17 @@ export default function ProductDetailModule({ windowId, params }: MdiModuleProps
                 value={editProdForm.sanitaryRegistration}
                 onChange={(e) => setEditProdForm((f) => ({ ...f, sanitaryRegistration: e.target.value }))}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-prod-digemid" className="block font-semibold mb-1">Cód. DIGEMID (OPPF)</label>
+              <input
+                id="edit-prod-digemid"
+                maxLength={20}
+                value={editProdForm.digemidCode}
+                onChange={(e) => setEditProdForm((f) => ({ ...f, digemidCode: e.target.value }))}
+                placeholder="Ej. 012345"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-mono"
               />
             </div>
           </div>
