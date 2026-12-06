@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, KeyRound, Lock, ShieldCheck, UserCheck } from 'lucide-react';
+import {
+  AlertCircle,
+  Eye,
+  EyeOff,
+  HeartPulse,
+  KeyRound,
+  Loader2,
+  Lock,
+  LogIn,
+  ShieldCheck,
+  User,
+  Zap,
+} from 'lucide-react';
+import pharmacyLoginBg from '../../assets/pharmacy-login-bg.png';
 import { useAppShared } from '../../core/context/AppSharedContext';
 
 interface DemoAccount {
@@ -21,6 +34,7 @@ export default function LoginScreen() {
   const { login } = useAppShared();
   const [username, setUsername] = useState(() => (import.meta.env.DEV ? 'admin' : ''));
   const [password, setPassword] = useState(() => (import.meta.env.DEV ? 'admin123' : ''));
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>(() =>
@@ -52,33 +66,61 @@ export default function LoginScreen() {
   };
 
   return (
-    <div
-      style={{ backgroundColor: 'var(--canvas-bg)' }}
-      className="min-h-screen flex items-center justify-center p-4"
-    >
-      <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-[var(--surface-border)] rounded-2xl shadow-sm overflow-hidden">
-        {/* Cabecera clínica */}
-        <div className="px-6 py-5 bg-[var(--surface-tint)] border-b border-[var(--surface-border)] flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-brand-600 flex items-center justify-center font-extrabold text-white text-sm shrink-0">
-            SF
+    <div className="relative min-h-screen flex items-center justify-center p-4 overflow-hidden bg-emerald-950">
+      {/* Fondo farmacéutico desenfocado */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-cover bg-center scale-105 blur-[5px] opacity-80"
+        style={{ backgroundImage: `url(${pharmacyLoginBg})` }}
+      />
+      {/* Velo protector en tonos verde esmeralda */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-emerald-950/75 via-teal-900/60 to-slate-950/75"
+      />
+
+      {/* Tarjeta central elegante */}
+      <div className="relative z-10 w-full max-w-[430px] rounded-3xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-white/60 dark:border-emerald-800/40 shadow-2xl shadow-emerald-950/35 overflow-hidden">
+        {/* Franja superior degradada */}
+        <div className="h-1.5 bg-gradient-to-r from-emerald-400 via-emerald-600 to-teal-600" />
+
+        {/* Cabecera e identidad visual con cruz médica */}
+        <div className="px-7 pt-7 pb-5 text-center border-b border-emerald-100/80 dark:border-slate-800 bg-gradient-to-b from-emerald-50/70 to-transparent dark:from-emerald-950/30">
+          <div
+            aria-hidden="true"
+            className="mx-auto mb-3.5 h-14 w-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-700/30 ring-4 ring-emerald-500/15"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="w-7 h-7 text-white"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <path d="M9.5 3.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V9.5H20.5a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H14.5V20.5a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V14.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1H9.5V3.5Z" />
+            </svg>
           </div>
-          <div>
-            <h1 className="text-base font-extrabold text-slate-900 dark:text-white tracking-tight">
-              SOSFAR Clínico — Acceso al Sistema
+
+          <div className="inline-flex items-center justify-center gap-2">
+            <h1 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              SOSFAR
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Ingrese con su usuario y contraseña
-            </p>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-700">
+              Clínico
+            </span>
           </div>
+          <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+            Ingrese sus credenciales para iniciar turno
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        {/* Formulario de acceso */}
+        <form onSubmit={handleSubmit} className="px-7 py-6 space-y-4">
           {errorMsg && (
             <div
               role="alert"
-              className="p-3 rounded-lg bg-red-50 dark:bg-red-950/70 border border-red-300 dark:border-red-800 text-xs font-semibold text-red-800 dark:text-red-200 flex items-center gap-2"
+              className="p-3 rounded-xl bg-red-50 dark:bg-red-950/70 border border-red-300 dark:border-red-800 text-xs font-semibold text-red-800 dark:text-red-200 flex items-center gap-2"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 text-red-600 dark:text-red-400" />
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600 dark:text-red-400" aria-hidden="true" />
               <span>{errorMsg}</span>
             </div>
           )}
@@ -86,12 +128,15 @@ export default function LoginScreen() {
           <div>
             <label
               htmlFor="login-username"
-              className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+              className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5"
             >
-              Usuario *
+              Usuario
             </label>
             <div className="relative">
-              <UserCheck className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <User
+                className="w-4 h-4 text-emerald-600 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
               <input
                 id="login-username"
                 type="text"
@@ -100,8 +145,8 @@ export default function LoginScreen() {
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="Ej. admin, qf, cajero1, vendedor1"
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-600"
+                placeholder="Ej. admin, qf, cajero1"
+                className="w-full bg-slate-50/90 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/25 transition-colors"
               />
             </div>
           </div>
@@ -109,72 +154,114 @@ export default function LoginScreen() {
           <div>
             <label
               htmlFor="login-password"
-              className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
+              className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5"
             >
-              Contraseña *
+              Contraseña
             </label>
             <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Lock
+                className="w-4 h-4 text-emerald-600 dark:text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
               <input
                 id="login-password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Ingrese su contraseña"
-                className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-600"
+                className="w-full bg-slate-50/90 dark:bg-slate-800/90 border border-slate-300 dark:border-slate-700 rounded-xl pl-10 pr-10 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/25 transition-colors"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 dark:text-slate-400 dark:hover:text-emerald-300 dark:hover:bg-slate-700 transition-colors"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
             </div>
           </div>
 
           <button
             type="submit"
             disabled={submitting}
-            className="w-full py-2.5 px-4 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+            className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 hover:from-emerald-700 hover:via-emerald-600 hover:to-teal-700 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all"
           >
-            <ShieldCheck className="w-4 h-4" />
-            {submitting ? 'Verificando credenciales...' : 'Iniciar Sesión'}
+            {submitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <LogIn className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span>{submitting ? 'Verificando credenciales...' : 'Iniciar Sesión'}</span>
           </button>
 
           {/* Selector rápido por rol solo cuando hay cuentas demo disponibles (dev) */}
           {(import.meta.env.DEV || demoAccounts.length > 0) && demoAccounts.length > 0 && (
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-            <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-2">
-              <KeyRound className="w-3.5 h-3.5 text-brand-700" />
-              Cuentas Demo RBAC (Contraseña: <span className="font-mono">admin123</span>)
+            <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-2">
+                <KeyRound className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+                Cuentas Demo RBAC (Contraseña: <span className="font-mono">admin123</span>)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {demoAccounts.map((acc) => (
+                  <button
+                    key={acc.username}
+                    type="button"
+                    onClick={() => {
+                      setUsername(acc.username);
+                      setPassword('admin123');
+                      setErrorMsg(null);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl border text-left text-xs transition-colors ${
+                      username === acc.username
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-950 dark:bg-emerald-950/60 dark:border-emerald-500 dark:text-emerald-100'
+                        : 'bg-slate-50 hover:bg-emerald-50/50 border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <div className="font-bold font-mono flex items-center justify-between">
+                      <span>{acc.username}</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                        {acc.roles}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {acc.full_name}
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {demoAccounts.map((acc) => (
-                <button
-                  key={acc.username}
-                  type="button"
-                  onClick={() => {
-                    setUsername(acc.username);
-                    setPassword('admin123');
-                    setErrorMsg(null);
-                  }}
-                  className={`px-2.5 py-1.5 rounded-lg border text-left text-xs transition-colors ${
-                    username === acc.username
-                      ? 'bg-brand-50 border-brand-500 text-brand-900 dark:bg-brand-950/60 dark:border-brand-500 dark:text-brand-100'
-                      : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700 dark:bg-slate-800 dark:border-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <div className="font-bold font-mono flex items-center justify-between">
-                    <span>{acc.username}</span>
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                      {acc.roles}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                    {acc.full_name}
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
           )}
         </form>
+
+        {/* Información inferior de confianza */}
+        <div className="grid grid-cols-3 gap-2 px-5 py-3.5 bg-emerald-50/85 dark:bg-slate-800/80 border-t border-emerald-100 dark:border-slate-800 text-center">
+          <div className="flex flex-col items-center gap-1">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-tight">
+              Sistema seguro
+            </span>
+          </div>
+          <div className="flex flex-col items-center gap-1">
+            <Zap className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-tight">
+              Acceso rápido
+            </span>
+          </div>
+          <div className="flex flex-col items-center gap-1">
+            <HeartPulse className="w-4 h-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-tight">
+              Mejor atención
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );
