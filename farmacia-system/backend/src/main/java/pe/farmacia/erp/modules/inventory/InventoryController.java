@@ -31,10 +31,14 @@ public class InventoryController {
     @GetMapping("/fefo-preview")
     @PreAuthorize("hasAnyAuthority('INVENTORY_READ','POS_SELL','POS_ORDER')")
     public InventoryFefoService.FefoPreviewResponse previewFefo(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
             @RequestParam(defaultValue = "1") Long warehouseId,
             @RequestParam Long productId,
             @RequestParam(defaultValue = "1") Integer quantityBase
     ) {
+        if (authUser != null && authUser.branchId() != null) {
+            inventoryService.validateWarehouseInBranch(warehouseId, authUser.branchId());
+        }
         return inventoryService.previewFefoAllocation(warehouseId, productId, quantityBase);
     }
 
@@ -51,9 +55,13 @@ public class InventoryController {
     @GetMapping("/lots")
     @PreAuthorize("hasAnyAuthority('INVENTORY_READ','POS_SELL','POS_ORDER')")
     public List<Map<String, Object>> getLotsByProduct(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
             @RequestParam(defaultValue = "1") Long warehouseId,
             @RequestParam Long productId
     ) {
+        if (authUser != null && authUser.branchId() != null) {
+            inventoryService.validateWarehouseInBranch(warehouseId, authUser.branchId());
+        }
         return inventoryService.getProductLotsInWarehouse(warehouseId, productId);
     }
 
@@ -64,6 +72,8 @@ public class InventoryController {
             @RequestBody InventoryFefoService.CreateAdjustmentRequest req
     ) {
         Long uid = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        inventoryService.validateWarehouseInBranch(req.warehouseId(), branchId);
         var cleanReq = new InventoryFefoService.CreateAdjustmentRequest(
                 req.warehouseId(), req.adjustmentType(), req.documentNumber(), req.reason(),
                 uid, req.supervisorPin(), req.items()
@@ -127,6 +137,8 @@ public class InventoryController {
             @RequestBody InventoryCountService.ApplyInventoryCountRequest req
     ) {
         Long uid = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        inventoryService.validateWarehouseInBranch(req.warehouseId(), branchId);
         var cleanReq = new InventoryCountService.ApplyInventoryCountRequest(
                 req.warehouseId(), req.laboratoryId(), req.blindCount(), req.reason(),
                 uid, req.supervisorPin(), req.items()

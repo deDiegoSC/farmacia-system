@@ -137,16 +137,33 @@ public class SunatBillingService {
             }
         }
         long total = pending + sent + accepted + observed + rejected;
+        Long stalledCount = jdbc.sql("""
+            SELECT COUNT(*) FROM sunat_submissions
+            WHERE status = 'PENDING' AND retry_count >= :maxRetries
+            """).param("maxRetries", maxRetries).query(Long.class).single();
         Map<String, Object> res = new HashMap<>();
         res.put("pending", pending);
         res.put("sent", sent);
         res.put("accepted", accepted);
         res.put("observed", observed);
         res.put("rejected", rejected);
+        res.put("stalledCount", stalledCount != null ? stalledCount : 0L);
         res.put("total", total);
         res.put("workerEnabled", workerEnabled);
         res.put("maxRetries", maxRetries);
         return res;
+    }
+
+    @Transactional
+    public int requeueStaleSentSubmissions() {
+        return jdbc.sql("""
+            UPDATE sunat_submissions
+            SET status = 'PENDING',
+                cdr_code = COALESCE(NULLIF(cdr_code, ''), 'RETRY'),
+                cdr_description = COALESCE(cdr_description, 'Recuperado automáticamente tras bloqueo en SENT (> 5 min)')
+            WHERE status = 'SENT'
+              AND last_sent_at <= now() - INTERVAL '5 minutes'
+            """).update();
     }
 
     public List<Long> findEligiblePendingIds() {
@@ -231,12 +248,13 @@ public class SunatBillingService {
             );
         } catch (Exception ex) {
             int nextRetries = claimed.currentRetries() + 1;
-            String fallbackStatus = nextRetries >= maxRetries ? "REJECTED" : "PENDING";
+            // Errores de red/transporte NUNCA marcan el comprobante como REJECTED (solo rechazo tributario SUNAT es REJECTED)
+            String fallbackStatus = "PENDING";
             String errMsg = ex.getMessage() != null ? ex.getMessage() : "Error de comunicación OSE/SUNAT";
 
             requiresNewTx.executeWithoutResult(txStatus -> jdbc.sql("""
                 UPDATE sunat_submissions
-                SET cdr_code = 'ERR',
+                SET cdr_code = 'NET_ERR',
                     cdr_description = :errDesc,
                     status = :status,
                     retry_count = :retries,
@@ -252,9 +270,10 @@ public class SunatBillingService {
             return Map.of(
                     "id", submissionId,
                     "status", fallbackStatus,
-                    "cdrCode", "ERR",
+                    "cdrCode", "NET_ERR",
                     "cdrDescription", errMsg,
-                    "retryCount", nextRetries
+                    "retryCount", nextRetries,
+                    "stalledAutoRetry", nextRetries >= maxRetries
             );
         }
     }
@@ -398,23 +417,9 @@ public class SunatBillingService {
             throw new BusinessException("No existen Boletas pendientes de incluir en Resumen Diario para la fecha " + targetDate);
         }
 
-        String branchRuc = jdbc.sql("SELECT TRIM(ruc) FROM branches WHERE id = :id")
-                .param("id", bId)
-                .query(String.class)
-                .optional()
-                .orElse("20600000001");
-
+        String branchRuc = resolveValidBranchRuc(bId);
         String dateCompact = targetDate.format(DateTimeFormatter.BASIC_ISO_DATE);
-        Integer seq = jdbc.sql("""
-            SELECT COUNT(*) + 1
-            FROM sunat_submissions
-            WHERE branch_id = :bId AND kind = 'DAILY_SUMMARY' AND reference_date = :refDate
-            """)
-                .param("bId", bId)
-                .param("refDate", targetDate)
-                .query(Integer.class)
-                .single();
-
+        int seq = nextDailySequence(bId, "RC", "DAILY_SUMMARY", targetDate);
         String xmlFilename = branchRuc + "-RC-" + dateCompact + "-" + String.format("%03d", seq) + ".xml";
 
         Long subId = jdbc.sql("""
@@ -495,25 +500,23 @@ public class SunatBillingService {
         }
 
         Long branchId = ((Number) sale.get("branch_id")).longValue();
-        String branchRuc = String.valueOf(sale.get("branch_ruc"));
+        String branchRuc = resolveValidBranchRuc(branchId);
         LocalDate refDate = ((java.sql.Date) sale.get("sale_date")).toLocalDate();
+
+        int raSeq = nextDailySequence(branchId, "RA", "VOID_COMMUNICATION", refDate);
+        String xmlFilename = branchRuc + "-RA-" + refDate.format(DateTimeFormatter.BASIC_ISO_DATE)
+                + "-" + String.format("%03d", raSeq) + ".xml";
 
         Long subId = jdbc.sql("""
             INSERT INTO sunat_submissions (branch_id, kind, reference_date, xml_filename, status)
-            VALUES (:bId, 'VOID_COMMUNICATION', :refDate, 'PENDING.xml', 'PENDING')
+            VALUES (:bId, 'VOID_COMMUNICATION', :refDate, :xml, 'PENDING')
             RETURNING id
             """)
                 .param("bId", branchId)
                 .param("refDate", refDate)
+                .param("xml", xmlFilename)
                 .query(Long.class)
                 .single();
-
-        String xmlFilename = branchRuc + "-RA-" + refDate.format(DateTimeFormatter.BASIC_ISO_DATE)
-                + "-" + String.format("%03d", subId % 1000) + ".xml";
-        jdbc.sql("UPDATE sunat_submissions SET xml_filename = :xml WHERE id = :id")
-                .param("xml", xmlFilename)
-                .param("id", subId)
-                .update();
 
         jdbc.sql("""
             INSERT INTO sunat_submission_items (submission_id, sale_id, action)
@@ -594,7 +597,8 @@ public class SunatBillingService {
                 .listOfRows()
                 .stream()
                 .findFirst()
-                .orElse(Map.of("ruc", "20600000001", "name", "BOTICA CLINICA DEMO"));
+                .orElseThrow(() -> new BusinessException("Sede no encontrada para envío SUNAT: #" + branchId));
+        String branchRuc = resolveValidBranchRuc(branchId);
 
         List<Map<String, Object>> sales = jdbc.sql("""
             SELECT s.id, s.doc_type, s.series, s.number,
@@ -644,10 +648,46 @@ public class SunatBillingService {
                 kind,
                 refDate,
                 xmlFilename,
-                String.valueOf(branch.get("ruc")),
+                branchRuc,
                 String.valueOf(branch.get("name")),
                 sales,
                 itemsMap
         );
+    }
+
+    private int nextDailySequence(Long branchId, String docKind, String submissionKind, LocalDate referenceDate) {
+        return jdbc.sql("""
+            INSERT INTO sunat_daily_sequences (branch_id, doc_kind, reference_date, current_seq)
+            VALUES (
+                :bId,
+                :docKind,
+                :refDate,
+                COALESCE((
+                    SELECT COUNT(*)::int FROM sunat_submissions
+                    WHERE branch_id = :bId AND kind = :subKind AND reference_date = :refDate
+                ), 0) + 1
+            )
+            ON CONFLICT (branch_id, doc_kind, reference_date)
+            DO UPDATE SET current_seq = sunat_daily_sequences.current_seq + 1
+            RETURNING current_seq
+            """)
+                .param("bId", branchId)
+                .param("docKind", docKind)
+                .param("subKind", submissionKind)
+                .param("refDate", referenceDate)
+                .query(Integer.class)
+                .single();
+    }
+
+    private String resolveValidBranchRuc(Long branchId) {
+        String ruc = jdbc.sql("SELECT TRIM(ruc) FROM branches WHERE id = :id")
+                .param("id", branchId)
+                .query(String.class)
+                .optional()
+                .orElse("");
+        if (!ruc.matches("[0-9]{11}") || "00000000000".equals(ruc)) {
+            throw new BusinessException("La sede #" + branchId + " no tiene un RUC válido de 11 dígitos configurado para facturación electrónica.");
+        }
+        return ruc;
     }
 }

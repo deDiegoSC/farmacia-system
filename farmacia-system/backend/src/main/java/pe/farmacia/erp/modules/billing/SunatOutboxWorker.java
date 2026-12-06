@@ -32,6 +32,10 @@ public class SunatOutboxWorker {
         if (!enabled) {
             return;
         }
+        int recovered = billingService.requeueStaleSentSubmissions();
+        if (recovered > 0) {
+            log.warn("Recuperados {} envío(s) SUNAT atascados en estado SENT (>5 min) hacia PENDING.", recovered);
+        }
         List<Long> pendingIds = billingService.findEligiblePendingIds();
         for (Long id : pendingIds) {
             try {

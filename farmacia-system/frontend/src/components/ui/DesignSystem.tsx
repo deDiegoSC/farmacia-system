@@ -40,31 +40,31 @@ export function SemaphoreBadge({
   const dText = days !== undefined ? ` (${days}d)` : '';
   if (semaphore === 'VENCIDO') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-red-50 text-red-800 border-red-300 dark:bg-red-950/80 dark:text-red-200 dark:border-red-700 tabular-nums">
-        <XCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded border bg-red-50 text-red-800 border-red-300 dark:bg-red-950/80 dark:text-red-200 dark:border-red-700 tabular-nums">
+        <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         VENCIDO{dText}
       </span>
     );
   }
   if (semaphore === 'ROJO_30') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-orange-50 text-orange-800 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-700 tabular-nums">
-        <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded border bg-orange-50 text-orange-800 border-orange-300 dark:bg-orange-950/80 dark:text-orange-200 dark:border-orange-700 tabular-nums">
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         ≤30 DÍAS{dText}
       </span>
     );
   }
   if (semaphore === 'AMARILLO_90') {
     return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-700 tabular-nums">
-        <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-bold rounded border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/80 dark:text-amber-200 dark:border-amber-700 tabular-nums">
+        <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         ≤90 DÍAS{dText}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-700 tabular-nums">
-      <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-200 dark:border-emerald-700 tabular-nums">
+      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       VIGENTE{dText}
     </span>
   );
@@ -75,27 +75,27 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
   const display = label ?? status;
   if (['ACTIVE', 'ACTIVO', 'ACTIVA', 'CONFIRMED', 'PAID', 'ACCEPTED'].includes(norm)) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700 whitespace-nowrap">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/70 dark:text-emerald-200 dark:border-emerald-700 whitespace-nowrap">
         {display}
       </span>
     );
   }
   if (['VOIDED', 'REJECTED', 'INACTIVE', 'INACTIVO', 'INACTIVA'].includes(norm)) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-red-50 text-red-800 border-red-300 dark:bg-red-950/70 dark:text-red-200 dark:border-red-700 whitespace-nowrap">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border bg-red-50 text-red-800 border-red-300 dark:bg-red-950/70 dark:text-red-200 dark:border-red-700 whitespace-nowrap">
         {display}
       </span>
     );
   }
   if (['OPEN', 'PENDING', 'OBSERVED', 'SUNAT_BETA'].includes(norm)) {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700 whitespace-nowrap">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700 whitespace-nowrap">
         {display}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 whitespace-nowrap">
+    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold border bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-600 whitespace-nowrap">
       {display}
     </span>
   );
@@ -138,8 +138,8 @@ export function StockBadge({
 
 export function PsychotropicBadge() {
   return (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold rounded border bg-violet-50 text-violet-800 border-violet-300 dark:bg-violet-950/90 dark:text-violet-200 dark:border-violet-700">
-      <ShieldAlert className="w-3 h-3 shrink-0" />
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-bold rounded border bg-violet-50 text-violet-800 border-violet-300 dark:bg-violet-950/90 dark:text-violet-200 dark:border-violet-700">
+      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
       PSICOTRÓPICO (RECETA CMP)
     </span>
   );

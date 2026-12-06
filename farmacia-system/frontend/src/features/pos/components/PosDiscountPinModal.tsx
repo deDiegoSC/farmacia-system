@@ -4,13 +4,23 @@ import { Modal } from '../../../components/ui/DesignSystem';
 
 interface Props {
   open: boolean;
+  supervisorUsername?: string;
+  onSupervisorUsernameChange?: (username: string) => void;
   pin: string;
   onPinChange: (pin: string) => void;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
 
-export default function PosDiscountPinModal({ open, pin, onPinChange, onClose, onSubmit }: Props) {
+export default function PosDiscountPinModal({
+  open,
+  supervisorUsername = '',
+  onSupervisorUsernameChange,
+  pin,
+  onPinChange,
+  onClose,
+  onSubmit,
+}: Props) {
   return (
     <Modal
       open={open}
@@ -20,6 +30,20 @@ export default function PosDiscountPinModal({ open, pin, onPinChange, onClose, o
       maxWidth="max-w-sm"
     >
       <form onSubmit={onSubmit} className="space-y-3 text-xs">
+        {onSupervisorUsernameChange && (
+          <div>
+            <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
+              Usuario Supervisor (opcional)
+            </label>
+            <input
+              type="text"
+              value={supervisorUsername}
+              onChange={(e) => onSupervisorUsernameChange(e.target.value)}
+              placeholder="Ej. qf o admin"
+              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white"
+            />
+          </div>
+        )}
         <div>
           <label className="text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 mb-1">
             <Lock className="w-3.5 h-3.5 text-amber-600" />

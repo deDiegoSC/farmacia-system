@@ -55,7 +55,8 @@ public class SaleController {
             String idempotencyKey,
             @NotEmpty(message = "La venta debe contener al menos un producto.") @Valid List<SaleItemReq> items,
             @Valid List<PaymentReq> payments,
-            String supervisorPin
+            String supervisorPin,
+            String supervisorUsername
     ) {
         public CreateSaleReq(
                 Long branchId,
@@ -70,14 +71,31 @@ public class SaleController {
                 List<SaleItemReq> items,
                 List<PaymentReq> payments
         ) {
-            this(branchId, warehouseId, cashSessionId, orderId, docType, customerId, sellerId, cashierId, idempotencyKey, items, payments, null);
+            this(branchId, warehouseId, cashSessionId, orderId, docType, customerId, sellerId, cashierId, idempotencyKey, items, payments, null, null);
+        }
+
+        public CreateSaleReq(
+                Long branchId,
+                Long warehouseId,
+                Long cashSessionId,
+                Long orderId,
+                String docType,
+                Long customerId,
+                Long sellerId,
+                Long cashierId,
+                String idempotencyKey,
+                List<SaleItemReq> items,
+                List<PaymentReq> payments,
+                String supervisorPin
+        ) {
+            this(branchId, warehouseId, cashSessionId, orderId, docType, customerId, sellerId, cashierId, idempotencyKey, items, payments, supervisorPin, null);
         }
     }
 
     @GetMapping
     @PreAuthorize("hasAnyAuthority('POS_SELL','POS_ORDER','REPORTS_VIEW','SUNAT_MANAGE')")
-    public List<Map<String, Object>> listRecentSales() {
-        return saleService.listRecentSales();
+    public List<Map<String, Object>> listRecentSales(@AuthenticationPrincipal AuthenticatedUser authUser) {
+        return saleService.listRecentSales(authUser);
     }
 
     @PostMapping
@@ -109,7 +127,10 @@ public class SaleController {
      */
     @GetMapping("/{saleId}/ticket")
     @PreAuthorize("hasAnyAuthority('POS_SELL','POS_ORDER','REPORTS_VIEW','SUNAT_MANAGE')")
-    public Map<String, Object> getThermalTicket(@PathVariable Long saleId) {
-        return saleService.getThermalTicket(saleId);
+    public Map<String, Object> getThermalTicket(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @PathVariable Long saleId
+    ) {
+        return saleService.getThermalTicket(authUser, saleId);
     }
 }

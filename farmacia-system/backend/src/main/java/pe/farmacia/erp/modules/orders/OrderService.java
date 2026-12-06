@@ -42,6 +42,10 @@ public class OrderService {
     }
 
     public Map<String, Object> getOrderDetail(Long orderId) {
+        return getOrderDetail(orderId, null);
+    }
+
+    public Map<String, Object> getOrderDetail(Long orderId, Long actorBranchId) {
         Map<String, Object> header = jdbc.sql("""
             SELECT o.id, o.branch_id, o.warehouse_id, o.ticket_number, o.order_date, o.customer_id,
                    COALESCE(c.full_name, 'CLIENTE VARIOS') AS customer_name,
@@ -59,6 +63,9 @@ public class OrderService {
                 .stream()
                 .findFirst()
                 .orElseThrow(() -> new BusinessException("Pedido no encontrado: " + orderId));
+        if (actorBranchId != null && !actorBranchId.equals(((Number) header.get("branch_id")).longValue())) {
+            throw new BusinessException("El pedido #" + orderId + " pertenece a otra sucursal.");
+        }
 
         Long whId = ((Number) header.get("warehouse_id")).longValue();
         List<Map<String, Object>> items = jdbc.sql("""
@@ -98,8 +105,9 @@ public class OrderService {
         if (req.items() == null || req.items().isEmpty()) {
             throw new BusinessException("El pedido debe tener al menos un producto.");
         }
-        Long branchId = req.branchId() != null ? req.branchId() : 1L;
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
         Long whId = req.warehouseId() != null ? req.warehouseId() : 1L;
+        inventoryService.validateWarehouseInBranch(whId, branchId);
         Long sellerId = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
         Long customerId = req.customerId() != null ? req.customerId() : 1L;
 

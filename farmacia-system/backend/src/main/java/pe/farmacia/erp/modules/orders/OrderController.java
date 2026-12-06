@@ -42,15 +42,23 @@ public class OrderController {
     @GetMapping("/pending")
     @PreAuthorize("hasAnyAuthority('POS_ORDER','POS_SELL')")
     public List<Map<String, Object>> listPendingOrders(
-            @RequestParam(defaultValue = "1") Long branchId
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @RequestParam(required = false) Long branchId
     ) {
-        return orderService.listPendingOrders(branchId);
+        Long effectiveBranchId = (authUser != null && authUser.branchId() != null)
+                ? authUser.branchId()
+                : (branchId != null ? branchId : 1L);
+        return orderService.listPendingOrders(effectiveBranchId);
     }
 
     @GetMapping("/{orderId}")
     @PreAuthorize("hasAnyAuthority('POS_ORDER','POS_SELL')")
-    public Map<String, Object> getOrderDetail(@PathVariable Long orderId) {
-        return orderService.getOrderDetail(orderId);
+    public Map<String, Object> getOrderDetail(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @PathVariable Long orderId
+    ) {
+        Long effectiveBranchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : null;
+        return orderService.getOrderDetail(orderId, effectiveBranchId);
     }
 
     @PostMapping

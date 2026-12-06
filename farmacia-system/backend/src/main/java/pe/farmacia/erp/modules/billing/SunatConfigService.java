@@ -1,6 +1,7 @@
 package pe.farmacia.erp.modules.billing;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,6 +30,7 @@ public class SunatConfigService {
     private final SecretCryptoService cryptoService;
     private final XmlDigitalSigner xmlSigner;
     private final SupervisorAuditService auditService;
+    private final Environment environment;
 
     @Value("${SUNAT_CERT_PATH:}")
     private String envCertPath;
@@ -40,12 +42,14 @@ public class SunatConfigService {
             JdbcClient jdbc,
             SecretCryptoService cryptoService,
             XmlDigitalSigner xmlSigner,
-            SupervisorAuditService auditService
+            SupervisorAuditService auditService,
+            Environment environment
     ) {
         this.jdbc = jdbc;
         this.cryptoService = cryptoService;
         this.xmlSigner = xmlSigner;
         this.auditService = auditService;
+        this.environment = environment;
     }
 
     public record RuntimeSunatSettings(
@@ -103,6 +107,9 @@ public class SunatConfigService {
         String billingMode = billingModeInput != null ? billingModeInput.trim().toUpperCase() : "SIMULATED";
         if (!ALLOWED_MODES.contains(billingMode)) {
             throw new BusinessException("Modo de facturación inválido: " + billingMode);
+        }
+        if ("SIMULATED".equals(billingMode) && isProdProfile()) {
+            throw new BusinessException("El modo SIMULATED no está permitido en producción. Seleccione SUNAT_BETA, SUNAT_PROD u OSE_PROD.");
         }
 
         String certSource = certSourceInput != null ? certSourceInput.trim().toUpperCase() : "DB_ENCRYPTED";
@@ -389,6 +396,16 @@ public class SunatConfigService {
         } catch (Exception ignored) {
             return false;
         }
+    }
+
+    public boolean isProdProfile() {
+        if (environment == null) return false;
+        for (String p : environment.getActiveProfiles()) {
+            if ("prod".equalsIgnoreCase(p)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String str(Object val, String fallback) {

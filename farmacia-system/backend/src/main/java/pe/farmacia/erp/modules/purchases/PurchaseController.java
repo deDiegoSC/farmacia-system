@@ -75,8 +75,13 @@ public class PurchaseController {
     ) {}
 
     @GetMapping
-    public List<Map<String, Object>> listPurchases() {
-        return purchaseService.listPurchases();
+    public List<Map<String, Object>> listPurchases(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size
+    ) {
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        return purchaseService.listPurchases(branchId, page, size);
     }
 
     @PostMapping
@@ -94,13 +99,21 @@ public class PurchaseController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         Long uid = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
         String pin = (body != null && body.get("supervisorPin") != null) ? String.valueOf(body.get("supervisorPin")) : "";
-        return purchaseService.voidPurchase(purchaseId, uid, pin);
+        String supUser = (body != null && body.get("supervisorUsername") != null) ? String.valueOf(body.get("supervisorUsername")) : null;
+        return purchaseService.voidPurchase(purchaseId, uid, branchId, pin, supUser);
     }
 
     @GetMapping("/payables")
-    public List<Map<String, Object>> listPayables(@RequestParam(required = false) String status) {
-        return purchaseService.listPayables(status);
+    public List<Map<String, Object>> listPayables(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "100") int size
+    ) {
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        return purchaseService.listPayables(branchId, status, page, size);
     }
 
     @PostMapping("/payables/{payableId}/payments")
@@ -110,6 +123,7 @@ public class PurchaseController {
             @Valid @RequestBody PayablePaymentReq req
     ) {
         Long uid = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
-        return purchaseService.registerPayablePayment(payableId, req.amount(), req.paymentMethod(), req.referenceCode(), uid);
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        return purchaseService.registerPayablePayment(payableId, req.amount(), req.paymentMethod(), req.referenceCode(), uid, branchId);
     }
 }

@@ -54,7 +54,7 @@ public class SimulatedOseBillingGateway implements BillingGateway {
                 );
             }
 
-            if ("99999999".equals(custDocNum) || "20999999999".equals(custDocNum)) {
+            if ("20999999999".equals(custDocNum)) {
                 return new SubmissionResult(
                         "REJECTED",
                         ticket,

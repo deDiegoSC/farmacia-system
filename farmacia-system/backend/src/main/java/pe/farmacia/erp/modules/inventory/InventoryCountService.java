@@ -96,7 +96,7 @@ public class InventoryCountService {
             }
         }
 
-        Long authorizedBy = auditService.verifySupervisorPin(req.supervisorPin());
+        Long authorizedBy = auditService.verifySupervisorPin(req.supervisorPin(), null, req.userId());
         Long userId = req.userId() != null ? req.userId() : authorizedBy;
         boolean blind = req.blindCount() == null || req.blindCount();
         String reason = (req.reason() != null && !req.reason().isBlank())

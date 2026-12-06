@@ -123,26 +123,38 @@ public class AuthService {
                 .orElseThrow(() -> new BusinessException("Usuario o contraseña incorrectos."));
 
         Long userId = ((Number) userRow.get("id")).longValue();
-        if (!Boolean.TRUE.equals(userRow.get("is_active"))) {
-            throw new BusinessException("Usuario desactivado. Contacte al administrador.");
-        }
-
+        boolean isActive = Boolean.TRUE.equals(userRow.get("is_active"));
         Object lockedUntil = userRow.get("login_locked_until");
-        if (lockedUntil instanceof java.sql.Timestamp ts && ts.toInstant().isAfter(OffsetDateTime.now().toInstant())) {
-            throw new BusinessException("Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intente en 15 minutos.");
-        }
+        boolean isLocked = lockedUntil instanceof java.sql.Timestamp ts
+                && ts.toInstant().isAfter(OffsetDateTime.now().toInstant());
 
         String storedHash = userRow.get("password_hash") != null ? String.valueOf(userRow.get("password_hash")) : "";
         boolean matches = storedHash.startsWith("$argon2id$")
                 && passwordEncoder.matches(password, storedHash);
 
+        if (!isActive) {
+            throw new BusinessException(matches
+                    ? "Cuenta inactiva o restringida. Contacte al administrador."
+                    : "Usuario o contraseña incorrectos.");
+        }
+
+        if (isLocked) {
+            throw new BusinessException("Cuenta bloqueada temporalmente por múltiples intentos fallidos. Intente en 15 minutos.");
+        }
+
         if (!matches) {
             Integer nextFailsObj = requiresNewTx.execute(status -> jdbc.sql("""
                 UPDATE users
-                SET failed_login_attempts = failed_login_attempts + 1,
+                SET failed_login_attempts = CASE
+                        WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1
+                        ELSE failed_login_attempts + 1
+                    END,
                     login_locked_until = CASE
-                        WHEN failed_login_attempts + 1 >= :maxAttempts THEN now() + INTERVAL '15 minutes'
-                        ELSE login_locked_until
+                        WHEN (CASE
+                            WHEN login_locked_until IS NOT NULL AND login_locked_until <= now() THEN 1
+                            ELSE failed_login_attempts + 1
+                        END) >= :maxAttempts THEN now() + INTERVAL '15 minutes'
+                        ELSE NULL
                     END
                 WHERE id = :id
                 RETURNING failed_login_attempts
@@ -181,52 +193,70 @@ public class AuthService {
         return buildAuthResponse(accessToken, rawRefresh, authUser);
     }
 
-    @Transactional
     public Map<String, Object> refresh(String rawRefreshToken) {
         if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             throw new BusinessException("Refresh token requerido.");
         }
         String tokenHash = jwtService.sha256Hex(rawRefreshToken.trim());
 
-        Map<String, Object> tokenRow = jdbc.sql("""
-            SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, u.is_active
-            FROM refresh_tokens rt
-            JOIN users u ON u.id = rt.user_id
-            WHERE rt.token_hash = :hash
-            FOR UPDATE
-            """)
-                .param("hash", tokenHash)
-                .query()
-                .listOfRows()
-                .stream()
-                .findFirst()
-                .orElseThrow(() -> new BusinessException("Refresh token inválido."));
+        Map<String, Object> txResult = requiresNewTx.execute(status -> {
+            Map<String, Object> tokenRow = jdbc.sql("""
+                SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, u.is_active
+                FROM refresh_tokens rt
+                JOIN users u ON u.id = rt.user_id
+                WHERE rt.token_hash = :hash
+                FOR UPDATE OF rt
+                """)
+                    .param("hash", tokenHash)
+                    .query()
+                    .listOfRows()
+                    .stream()
+                    .findFirst()
+                    .orElseThrow(() -> new BusinessException("Refresh token inválido."));
 
-        if (tokenRow.get("revoked_at") != null) {
-            throw new BusinessException("Refresh token ya revocado. Inicie sesión nuevamente.");
+            Long tokenId = ((Number) tokenRow.get("id")).longValue();
+            Long userId = ((Number) tokenRow.get("user_id")).longValue();
+
+            if (tokenRow.get("revoked_at") != null) {
+                jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = :uId AND revoked_at IS NULL")
+                        .param("uId", userId)
+                        .update();
+                auditService.recordAudit(
+                        userId,
+                        userId,
+                        "REFRESH_TOKEN_REUSE_DETECTED",
+                        "refresh_tokens",
+                        tokenId,
+                        null,
+                        Map.of("action", "ALL_TOKENS_REVOKED")
+                );
+                return Map.of("_reuseError", "Refresh token ya revocado. Por seguridad se cerraron todas sus sesiones; inicie sesión nuevamente.");
+            }
+            java.sql.Timestamp expiresAt = (java.sql.Timestamp) tokenRow.get("expires_at");
+            if (expiresAt.toInstant().isBefore(OffsetDateTime.now().toInstant())) {
+                throw new BusinessException("Refresh token expirado. Inicie sesión nuevamente.");
+            }
+            if (!Boolean.TRUE.equals(tokenRow.get("is_active"))) {
+                throw new BusinessException("Usuario desactivado. Sesión revocada.");
+            }
+
+            // Rotación segura: revocar token actual y emitir uno nuevo
+            jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE id = :id")
+                    .param("id", tokenId)
+                    .update();
+
+            AuthenticatedUser authUser = loadActiveUserById(userId)
+                    .orElseThrow(() -> new BusinessException("Usuario inactivo."));
+            String newAccess = jwtService.generateAccessToken(authUser);
+            String newRefresh = issueRefreshToken(userId);
+
+            return buildAuthResponse(newAccess, newRefresh, authUser);
+        });
+
+        if (txResult != null && txResult.containsKey("_reuseError")) {
+            throw new BusinessException(String.valueOf(txResult.get("_reuseError")));
         }
-        java.sql.Timestamp expiresAt = (java.sql.Timestamp) tokenRow.get("expires_at");
-        if (expiresAt.toInstant().isBefore(OffsetDateTime.now().toInstant())) {
-            throw new BusinessException("Refresh token expirado. Inicie sesión nuevamente.");
-        }
-        if (!Boolean.TRUE.equals(tokenRow.get("is_active"))) {
-            throw new BusinessException("Usuario desactivado. Sesión revocada.");
-        }
-
-        Long tokenId = ((Number) tokenRow.get("id")).longValue();
-        Long userId = ((Number) tokenRow.get("user_id")).longValue();
-
-        // Rotación segura: revocar token actual y emitir uno nuevo
-        jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE id = :id")
-                .param("id", tokenId)
-                .update();
-
-        AuthenticatedUser authUser = loadActiveUserById(userId)
-                .orElseThrow(() -> new BusinessException("Usuario inactivo."));
-        String newAccess = jwtService.generateAccessToken(authUser);
-        String newRefresh = issueRefreshToken(userId);
-
-        return buildAuthResponse(newAccess, newRefresh, authUser);
+        return txResult;
     }
 
     @Transactional
@@ -265,6 +295,9 @@ public class AuthService {
                 .orElseThrow(() -> new BusinessException("Usuario no encontrado: #" + targetUserId));
 
         boolean prevActive = Boolean.TRUE.equals(existing.get("is_active"));
+        if (!active && prevActive) {
+            ensureAnotherActiveAdminIfNeeded(targetUserId);
+        }
         jdbc.sql("UPDATE users SET is_active = :active WHERE id = :id")
                 .param("active", active)
                 .param("id", targetUserId)
@@ -294,6 +327,13 @@ public class AuthService {
         if (roleCodes == null || roleCodes.isEmpty()) {
             throw new BusinessException("Debe asignar al menos un rol al usuario.");
         }
+        List<String> normalizedRoles = roleCodes.stream()
+                .map(c -> c.trim().toUpperCase())
+                .distinct()
+                .toList();
+        if (!normalizedRoles.contains("ADMIN")) {
+            ensureAnotherActiveAdminIfNeeded(targetUserId);
+        }
         List<String> oldRoles = jdbc.sql("""
             SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = :id ORDER BY r.code
             """).param("id", targetUserId).query(String.class).list();
@@ -302,9 +342,9 @@ public class AuthService {
                 .param("id", targetUserId)
                 .update();
 
-        for (String code : roleCodes) {
+        for (String code : normalizedRoles) {
             Long roleId = jdbc.sql("SELECT id FROM roles WHERE code = :code")
-                    .param("code", code.trim().toUpperCase())
+                    .param("code", code)
                     .query(Long.class)
                     .optional()
                     .orElseThrow(() -> new BusinessException("Rol desconocido: " + code));
@@ -312,6 +352,11 @@ public class AuthService {
             jdbc.sql("INSERT INTO user_roles (user_id, role_id) VALUES (:uId, :rId) ON CONFLICT DO NOTHING")
                     .param("uId", targetUserId)
                     .param("rId", roleId)
+                    .update();
+        }
+        if (!normalizedRoles.contains("ADMIN") && !normalizedRoles.contains("QF")) {
+            jdbc.sql("UPDATE users SET supervisor_pin_hash = NULL, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id")
+                    .param("id", targetUserId)
                     .update();
         }
 
@@ -420,6 +465,7 @@ public class AuthService {
                 .update();
 
         boolean passwordChanged = false;
+        String newRefresh = null;
         if (newPassword != null && !newPassword.isBlank()) {
             if (currentPassword == null || currentPassword.isBlank()) {
                 throw new BusinessException("Debe ingresar su contraseña actual para cambiarla.");
@@ -428,13 +474,18 @@ public class AuthService {
             if (!passwordEncoder.matches(currentPassword, curHash)) {
                 throw new BusinessException("La contraseña actual es incorrecta.");
             }
-            if (newPassword.length() < 6) {
-                throw new BusinessException("La nueva contraseña debe tener al menos 6 caracteres.");
+            if (newPassword.length() < 8) {
+                throw new BusinessException("La nueva contraseña debe tener al menos 8 caracteres.");
             }
             jdbc.sql("UPDATE users SET password_hash = :hash WHERE id = :id")
                     .param("hash", passwordEncoder.encode(newPassword))
                     .param("id", userId)
                     .update();
+            // Revocar todos los refresh tokens previos al cambiar la contraseña
+            jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = :id AND revoked_at IS NULL")
+                    .param("id", userId)
+                    .update();
+            newRefresh = issueRefreshToken(userId);
             passwordChanged = true;
         }
 
@@ -457,7 +508,30 @@ public class AuthService {
         res.put("passwordChanged", passwordChanged);
         res.put("user", updatedUser);
         res.put("accessToken", accessToken);
+        if (newRefresh != null) {
+            res.put("refreshToken", newRefresh);
+        }
         return res;
+    }
+
+    private void ensureAnotherActiveAdminIfNeeded(Long targetUserId) {
+        Long isTargetAdmin = jdbc.sql("""
+            SELECT COUNT(*) FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+            WHERE ur.user_id = :id AND r.code = 'ADMIN'
+            """).param("id", targetUserId).query(Long.class).single();
+        if (isTargetAdmin == 0L) {
+            return;
+        }
+        Long otherActiveAdmins = jdbc.sql("""
+            SELECT COUNT(DISTINCT u.id)
+            FROM users u
+            JOIN user_roles ur ON ur.user_id = u.id
+            JOIN roles r ON r.id = ur.role_id
+            WHERE u.is_active = TRUE AND r.code = 'ADMIN' AND u.id <> :id
+            """).param("id", targetUserId).query(Long.class).single();
+        if (otherActiveAdmins == 0L) {
+            throw new BusinessException("No puede desactivar ni quitar el rol ADMIN al último administrador activo del sistema.");
+        }
     }
 
     public Map<String, Object> getUserUiPreferences(Long userId) {

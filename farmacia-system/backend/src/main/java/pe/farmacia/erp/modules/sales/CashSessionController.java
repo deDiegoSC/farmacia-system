@@ -33,13 +33,18 @@ public class CashSessionController {
     public record CloseCashSessionReq(
             @NotNull(message = "El efectivo contado es obligatorio.") @PositiveOrZero(message = "El efectivo contado no puede ser negativo.") BigDecimal countedCash,
             Long userId,
-            String supervisorPin
-    ) {}
+            String supervisorPin,
+            String supervisorUsername
+    ) {
+        public CloseCashSessionReq(BigDecimal countedCash, Long userId, String supervisorPin) {
+            this(countedCash, userId, supervisorPin, null);
+        }
+    }
 
     @GetMapping("/active")
     @PreAuthorize("isAuthenticated()")
-    public Map<String, Object> getActiveCashSession() {
-        return cashSessionService.getActiveCashSession();
+    public Map<String, Object> getActiveCashSession(@AuthenticationPrincipal AuthenticatedUser authUser) {
+        return cashSessionService.getActiveCashSession(authUser);
     }
 
     @PostMapping("/open")

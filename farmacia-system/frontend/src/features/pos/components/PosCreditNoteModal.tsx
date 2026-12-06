@@ -8,6 +8,8 @@ interface Props {
   onReasonCodeChange: (code: string) => void;
   reasonText: string;
   onReasonTextChange: (text: string) => void;
+  supervisorUsername?: string;
+  onSupervisorUsernameChange?: (username: string) => void;
   supervisorPin: string;
   onSupervisorPinChange: (pin: string) => void;
   onClose: () => void;
@@ -20,6 +22,8 @@ export default function PosCreditNoteModal({
   onReasonCodeChange,
   reasonText,
   onReasonTextChange,
+  supervisorUsername = '',
+  onSupervisorUsernameChange,
   supervisorPin,
   onSupervisorPinChange,
   onClose,
@@ -66,6 +70,21 @@ export default function PosCreditNoteModal({
             className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white"
           />
         </div>
+
+        {onSupervisorUsernameChange && (
+          <div>
+            <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
+              Usuario Supervisor (opcional)
+            </label>
+            <input
+              type="text"
+              value={supervisorUsername}
+              onChange={(e) => onSupervisorUsernameChange(e.target.value)}
+              placeholder="Ej. qf o admin"
+              className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white"
+            />
+          </div>
+        )}
 
         <div>
           <label className="text-slate-700 dark:text-slate-300 font-bold flex items-center gap-1 mb-1">

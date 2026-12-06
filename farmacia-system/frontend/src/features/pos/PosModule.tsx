@@ -84,7 +84,11 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     { id: 'mp-yape', paymentMethod: 'YAPE', amount: '', referenceCode: '' },
   ]);
   const [discountPinModalOpen, setDiscountPinModalOpen] = useState<boolean>(false);
+  const [discountSupervisorUsername, setDiscountSupervisorUsername] = useState<string>('');
   const [discountSupervisorPin, setDiscountSupervisorPin] = useState<string>('');
+  const [customerSearchQuery, setCustomerSearchQuery] = useState<string>('');
+  const [searchedCustomers, setSearchedCustomers] = useState<any[]>([]);
+  const [pinnedCustomer, setPinnedCustomer] = useState<any | null>(null);
   const [catalogFilter, setCatalogFilter] = useState<'ALL' | 'EXPIRING_30' | 'LOW_STOCK' | 'PSYCHOTROPIC'>('ALL');
 
   const [pendingOrders, setPendingOrders] = useState<any[]>([]);
@@ -128,6 +132,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   const [ncModalSale, setNcModalSale] = useState<any | null>(null);
   const [ncReasonCode, setNcReasonCode] = useState<string>('01');
   const [ncReasonText, setNcReasonText] = useState<string>('Anulación de la operación');
+  const [ncSupervisorUsername, setNcSupervisorUsername] = useState<string>('');
   const [ncSupervisorPin, setNcSupervisorPin] = useState<string>('');
 
   // Modal Ticket Térmico 80 mm
@@ -139,6 +144,28 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       setPsychoDoctorId(masters.doctors[0].id);
     }
   }, [masters.doctors, psychoDoctorId]);
+
+  useEffect(() => {
+    const clean = customerSearchQuery.trim();
+    if (!clean) {
+      setSearchedCustomers([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/customers?q=${encodeURIComponent(clean)}&size=30`);
+        if (res.ok) {
+          const list = await res.json();
+          if (Array.isArray(list)) {
+            setSearchedCustomers(list);
+          }
+        }
+      } catch {
+        // Mantiene lista actual ante error transitorio
+      }
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [customerSearchQuery, dataVersion]);
 
   const focusSearchInput = useCallback(() => {
     setTimeout(() => {
@@ -403,10 +430,10 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
   const handleConfirmPsychotropicModal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!psychoPendingItem) return;
-    if (!psychoPrescriptionCode.trim() || !psychoPatientName.trim()) {
+    if (!psychoPrescriptionCode.trim() || !psychoPatientName.trim() || psychoPatientDoc.trim().length < 6) {
       notify(
         'err',
-        'Debe ingresar el N° de Receta Médica y el Nombre del Paciente para medicamentos psicotrópicos.',
+        'Debe ingresar el N° de Receta Médica, el DNI/CE (mín. 6 dígitos) y el Nombre del Paciente para medicamentos psicotrópicos.',
       );
       return;
     }
@@ -549,7 +576,27 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     }
   };
 
-  const selectedCustomer = customers.find((c) => Number(c.id) === Number(selectedCustomerId));
+  const availableCustomers = React.useMemo(() => {
+    const map = new Map<number, any>();
+    const add = (c: any) => {
+      if (c && c.id != null) {
+        map.set(Number(c.id), c);
+      }
+    };
+    if (customerSearchQuery.trim()) {
+      searchedCustomers.forEach(add);
+      if (pinnedCustomer) add(pinnedCustomer);
+    }
+    customers.forEach(add);
+    if (pinnedCustomer && !map.has(Number(pinnedCustomer.id))) {
+      add(pinnedCustomer);
+    }
+    return Array.from(map.values());
+  }, [customers, searchedCustomers, customerSearchQuery, pinnedCustomer]);
+
+  const selectedCustomer =
+    availableCustomers.find((c) => Number(c.id) === Number(selectedCustomerId)) ??
+    (pinnedCustomer && Number(pinnedCustomer.id) === Number(selectedCustomerId) ? pinnedCustomer : undefined);
   const facturaNeedsRuc = needsFacturaRucWarning(docType, selectedCustomer);
   const hasExcessDiscount = hasExcessDiscountInCart(cart);
 
@@ -574,7 +621,9 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
     }
 
     const missingPsychoIdx = cart.findIndex(
-      (c) => c.product.isPsychotropic && (!c.doctorId || !c.prescriptionCode || !c.patientName),
+      (c) =>
+        c.product.isPsychotropic &&
+        (!c.doctorId || !c.prescriptionCode || !c.patientName || !c.patientDocNumber || c.patientDocNumber.trim().length < 6),
     );
     if (missingPsychoIdx >= 0) {
       const item = cart[missingPsychoIdx];
@@ -667,6 +716,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       cashierId: currentUser?.id ?? 1,
       idempotencyKey: checkoutIdempotencyKey,
       supervisorPin: effectivePin || null,
+      supervisorUsername: discountSupervisorUsername.trim() || null,
       items: cart.map((c) => ({
         productId: c.product.id,
         presentationId: c.presentation.id,
@@ -700,6 +750,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         setPaymentReference('');
         setDiscountPinModalOpen(false);
         setDiscountSupervisorPin('');
+        setDiscountSupervisorUsername('');
         setMixedPaymentMode(false);
         setMixedPayments([
           { id: 'mp-cash', paymentMethod: 'CASH', amount: '', referenceCode: '' },
@@ -734,6 +785,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         setPaymentReference('');
         setDiscountPinModalOpen(false);
         setDiscountSupervisorPin('');
+        setDiscountSupervisorUsername('');
         setCheckoutIdempotencyKey(generateIdempotencyKey());
         notify('ok', 'Sin conexión: la venta quedó guardada y se enviará automáticamente al volver la red.');
       } else {
@@ -757,6 +809,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           supervisorPin: ncSupervisorPin.trim(),
+          supervisorUsername: ncSupervisorUsername.trim() || null,
           reasonCode: ncReasonCode,
           reason: ncReasonText.trim(),
         }),
@@ -769,6 +822,7 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         );
         setNcModalSale(null);
         setNcSupervisorPin('');
+        setNcSupervisorUsername('');
         broadcastDataChange();
       } else {
         notify('err', data?.message || data?.detail || 'No se pudo emitir la Nota de Crédito');
@@ -1563,22 +1617,42 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
               </div>
             )}
 
-            {/* Selector de Cliente */}
+            {/* Buscador + Selector de Cliente */}
             <div className="shrink-0 space-y-1">
-              <select
-                aria-label="Cliente"
-                value={selectedCustomerId}
-                onChange={(e) => setSelectedCustomerId(Number(e.target.value))}
-                className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-white"
-              >
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.doc_number} — {c.full_name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={customerSearchQuery}
+                  onChange={(e) => setCustomerSearchQuery(e.target.value)}
+                  placeholder="Buscar cliente (DNI, RUC o nombre)..."
+                  aria-label="Buscar cliente en servidor"
+                  className="w-48 shrink-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-800 dark:text-white"
+                />
+                <select
+                  aria-label="Cliente"
+                  value={selectedCustomerId}
+                  onChange={(e) => {
+                    const idNum = Number(e.target.value);
+                    setSelectedCustomerId(idNum);
+                    const found = availableCustomers.find((c) => Number(c.id) === idNum);
+                    if (found) setPinnedCustomer(found);
+                  }}
+                  className="flex-1 min-w-0 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-white"
+                >
+                  {(customerSearchQuery.trim() ? searchedCustomers : availableCustomers).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.doc_number} — {c.full_name}
+                    </option>
+                  ))}
+                  {customerSearchQuery.trim() && searchedCustomers.length === 0 && (
+                    <option value={selectedCustomerId}>
+                      Sin resultados para "{customerSearchQuery.trim()}"
+                    </option>
+                  )}
+                </select>
+              </div>
               {facturaNeedsRuc && (
-                <div className="rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 px-2 py-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                <div className="rounded-md bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-700 px-2 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
                   Advertencia SUNAT: La Factura requiere un cliente con RUC de 11 dígitos.
                 </div>
               )}
@@ -2097,6 +2171,8 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
         onReasonCodeChange={setNcReasonCode}
         reasonText={ncReasonText}
         onReasonTextChange={setNcReasonText}
+        supervisorUsername={ncSupervisorUsername}
+        onSupervisorUsernameChange={setNcSupervisorUsername}
         supervisorPin={ncSupervisorPin}
         onSupervisorPinChange={setNcSupervisorPin}
         onClose={() => setNcModalSale(null)}
@@ -2106,6 +2182,8 @@ export default function PosModule({ windowId, isActive }: MdiModuleProps) {
       {/* MODAL PIN SUPERVISOR POR DESCUENTO EXCESIVO */}
       <PosDiscountPinModal
         open={discountPinModalOpen}
+        supervisorUsername={discountSupervisorUsername}
+        onSupervisorUsernameChange={setDiscountSupervisorUsername}
         pin={discountSupervisorPin}
         onPinChange={setDiscountSupervisorPin}
         onClose={() => setDiscountPinModalOpen(false)}

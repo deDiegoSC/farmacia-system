@@ -84,13 +84,15 @@ export default function PosPsychotropicModal({
           </div>
           <div>
             <label className="text-slate-700 dark:text-slate-300 font-bold block mb-1">
-              DNI / Doc. del Paciente
+              DNI / Doc. del Paciente *
             </label>
             <input
               type="text"
+              required
+              minLength={6}
               value={patientDoc}
               onChange={(e) => onPatientDocChange(e.target.value)}
-              placeholder="8 dígitos"
+              placeholder="8 dígitos (DNI/CE)"
               className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3 py-2 text-slate-900 dark:text-white font-mono"
             />
           </div>

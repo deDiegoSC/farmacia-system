@@ -31,8 +31,14 @@ public class ReceivableController {
 
     @GetMapping
     @PreAuthorize("hasAnyAuthority('POS_SELL','CASH_SESSION_MANAGE','REPORTS_VIEW','CATALOG_READ')")
-    public List<Map<String, Object>> listReceivables(@RequestParam(required = false) String status) {
-        return receivableService.listReceivables(status);
+    public List<Map<String, Object>> listReceivables(
+            @AuthenticationPrincipal AuthenticatedUser authUser,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "100") int size
+    ) {
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        return receivableService.listReceivables(branchId, status, page, size);
     }
 
     @PostMapping("/{receivableId}/payments")
@@ -43,6 +49,7 @@ public class ReceivableController {
             @Valid @RequestBody ReceivablePaymentReq req
     ) {
         Long uid = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
-        return receivableService.registerPayment(receivableId, req.amount(), req.paymentMethod(), uid);
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        return receivableService.registerPayment(receivableId, req.amount(), req.paymentMethod(), uid, branchId);
     }
 }

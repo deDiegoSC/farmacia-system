@@ -35,6 +35,12 @@ public class PurchaseService {
     }
 
     public List<Map<String, Object>> listPurchases() {
+        return listPurchases(null, 0, 50);
+    }
+
+    public List<Map<String, Object>> listPurchases(Long branchId, int page, int size) {
+        int safeSize = Math.min(200, Math.max(1, size));
+        int safeOffset = Math.max(0, page) * safeSize;
         return jdbc.sql("""
             SELECT p.id, p.doc_type, p.series, p.number, p.issue_date, p.currency, p.exchange_rate,
                    p.subtotal, p.discount_total, p.igv_total, p.total, p.status, p.created_at,
@@ -50,9 +56,15 @@ public class PurchaseService {
             FROM purchases p
             JOIN suppliers s ON s.id = p.supplier_id
             JOIN warehouses w ON w.id = p.warehouse_id
+            WHERE (:branchId IS NULL OR w.branch_id = :branchId)
             ORDER BY p.id DESC
-            LIMIT 50
-            """).query().listOfRows();
+            LIMIT :lim OFFSET :off
+            """)
+                .param("branchId", branchId)
+                .param("lim", safeSize)
+                .param("off", safeOffset)
+                .query()
+                .listOfRows();
     }
 
     @Transactional
@@ -63,7 +75,9 @@ public class PurchaseService {
         if (req.items() == null || req.items().isEmpty()) {
             throw new BusinessException("La compra debe incluir al menos un producto.");
         }
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
         Long whId = req.warehouseId() != null ? req.warehouseId() : 1L;
+        inventoryService.validateWarehouseInBranch(whId, branchId);
         Long userId = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
         if (req.supplierId() == null) {
             throw new BusinessException("Debe seleccionar un proveedor.");
@@ -312,10 +326,27 @@ public class PurchaseService {
 
     @Transactional
     public Map<String, Object> voidPurchase(Long purchaseId, Long userId, String supervisorPin) {
-        Long authorizedBy = auditService.verifySupervisorPin(supervisorPin);
+        return voidPurchase(purchaseId, userId, null, supervisorPin, null);
+    }
+
+    @Transactional
+    public Map<String, Object> voidPurchase(
+            Long purchaseId,
+            Long userId,
+            Long actorBranchId,
+            String supervisorPin,
+            String supervisorUsername
+    ) {
+        Long authorizedBy = auditService.verifySupervisorPin(supervisorPin, supervisorUsername, userId);
         Long actorId = userId != null ? userId : authorizedBy;
 
-        Map<String, Object> purchase = jdbc.sql("SELECT * FROM purchases WHERE id = :id FOR UPDATE")
+        Map<String, Object> purchase = jdbc.sql("""
+            SELECT p.*, w.branch_id
+            FROM purchases p
+            JOIN warehouses w ON w.id = p.warehouse_id
+            WHERE p.id = :id
+            FOR UPDATE OF p
+            """)
                 .param("id", purchaseId)
                 .query()
                 .listOfRows()
@@ -325,6 +356,31 @@ public class PurchaseService {
 
         if (!"CONFIRMED".equals(purchase.get("status"))) {
             throw new BusinessException("Solo se pueden anular compras en estado CONFIRMED (actual: " + purchase.get("status") + ").");
+        }
+        Long purchaseBranchId = ((Number) purchase.get("branch_id")).longValue();
+        if (actorBranchId != null && !actorBranchId.equals(purchaseBranchId)) {
+            throw new BusinessException("No puede anular compras pertenecientes a otra sede.");
+        }
+
+        List<Map<String, Object>> payableRows = jdbc.sql("""
+            SELECT id, status
+            FROM payables
+            WHERE purchase_id = :pid
+            FOR UPDATE
+            """)
+                .param("pid", purchaseId)
+                .query()
+                .listOfRows();
+        for (Map<String, Object> payRow : payableRows) {
+            Long payId = ((Number) payRow.get("id")).longValue();
+            BigDecimal paidSum = jdbc.sql("SELECT COALESCE(SUM(amount), 0.00) FROM payable_payments WHERE payable_id = :id")
+                    .param("id", payId)
+                    .query(BigDecimal.class)
+                    .single();
+            if (paidSum.compareTo(BigDecimal.ZERO) > 0 || "PAID".equals(payRow.get("status"))) {
+                throw new BusinessException("No se puede anular una compra cuya cuenta por pagar ya tiene abonos registrados (S/ "
+                        + paidSum.setScale(2, RoundingMode.HALF_UP) + ").");
+            }
         }
 
         Long whId = ((Number) purchase.get("warehouse_id")).longValue();
@@ -540,7 +596,13 @@ public class PurchaseService {
     }
 
     public List<Map<String, Object>> listPayables(String status) {
+        return listPayables(null, status, 0, 100);
+    }
+
+    public List<Map<String, Object>> listPayables(Long branchId, String status, int page, int size) {
         String stFilter = (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)) ? "" : status.trim().toUpperCase();
+        int safeSize = Math.min(200, Math.max(1, size));
+        int safeOffset = Math.max(0, page) * safeSize;
         return jdbc.sql("""
             SELECT pay.id, pay.supplier_id, s.ruc AS supplier_ruc, s.business_name AS supplier_name,
                    pay.purchase_id, (p.series || '-' || p.number) AS document_number,
@@ -549,11 +611,16 @@ public class PurchaseService {
             FROM payables pay
             JOIN suppliers s ON s.id = pay.supplier_id
             JOIN purchases p ON p.id = pay.purchase_id
+            JOIN warehouses w ON w.id = p.warehouse_id
             WHERE (:st = '' OR pay.status = :st)
+              AND (:branchId IS NULL OR w.branch_id = :branchId)
             ORDER BY CASE WHEN pay.status = 'OPEN' THEN 0 ELSE 1 END, pay.due_date ASC NULLS LAST, pay.id DESC
-            LIMIT 100
+            LIMIT :lim OFFSET :off
             """)
                 .param("st", stFilter)
+                .param("branchId", branchId)
+                .param("lim", safeSize)
+                .param("off", safeOffset)
                 .query()
                 .listOfRows();
     }
@@ -566,6 +633,18 @@ public class PurchaseService {
             String referenceCode,
             Long userId
     ) {
+        return registerPayablePayment(payableId, amountInput, paymentMethod, referenceCode, userId, null);
+    }
+
+    @Transactional
+    public Map<String, Object> registerPayablePayment(
+            Long payableId,
+            BigDecimal amountInput,
+            String paymentMethod,
+            String referenceCode,
+            Long userId,
+            Long actorBranchId
+    ) {
         if (amountInput == null || amountInput.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("El monto del pago debe ser mayor a 0.");
         }
@@ -574,10 +653,12 @@ public class PurchaseService {
         Long actorId = userId != null ? userId : 1L;
 
         Map<String, Object> payable = jdbc.sql("""
-            SELECT id, supplier_id, purchase_id, balance, status
-            FROM payables
-            WHERE id = :id
-            FOR UPDATE
+            SELECT pay.id, pay.supplier_id, pay.purchase_id, pay.balance, pay.status, w.branch_id
+            FROM payables pay
+            JOIN purchases p ON p.id = pay.purchase_id
+            JOIN warehouses w ON w.id = p.warehouse_id
+            WHERE pay.id = :id
+            FOR UPDATE OF pay
             """)
                 .param("id", payableId)
                 .query()
@@ -585,6 +666,11 @@ public class PurchaseService {
                 .stream()
                 .findFirst()
                 .orElseThrow(() -> new BusinessException("Cuenta por pagar no encontrada: #" + payableId));
+
+        Long payBranchId = ((Number) payable.get("branch_id")).longValue();
+        if (actorBranchId != null && !actorBranchId.equals(payBranchId)) {
+            throw new BusinessException("No puede pagar una cuenta por pagar perteneciente a otra sede.");
+        }
 
         if (!"OPEN".equals(payable.get("status"))) {
             throw new BusinessException("La cuenta por pagar #" + payableId + " no está abierta (estado: " + payable.get("status") + ").");

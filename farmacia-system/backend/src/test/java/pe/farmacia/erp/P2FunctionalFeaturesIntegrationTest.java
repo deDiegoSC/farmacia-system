@@ -227,7 +227,7 @@ class P2FunctionalFeaturesIntegrationTest {
             RETURNING id
             """).param("dni", dni).query(Long.class).single();
 
-        Map<String, Object> activeBefore = cashSessionService.getActiveCashSession();
+        Map<String, Object> activeBefore = cashSessionService.getActiveCashSession(adminUser);
         assertTrue(Boolean.TRUE.equals(activeBefore.get("hasOpenSession")));
         Map<String, Object> sessionMap = (Map<String, Object>) activeBefore.get("session");
         Long cashSessionId = ((Number) sessionMap.get("id")).longValue();
@@ -267,7 +267,7 @@ class P2FunctionalFeaturesIntegrationTest {
         assertEquals("PAID", payRes.get("status"));
         assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) payRes.get("newBalance")));
 
-        Map<String, Object> activeAfter = cashSessionService.getActiveCashSession();
+        Map<String, Object> activeAfter = cashSessionService.getActiveCashSession(adminUser);
         BigDecimal expectedAfter = (BigDecimal) activeAfter.get("expectedCash");
         BigDecimal recCashAfter = (BigDecimal) activeAfter.get("receivableCashCollected");
 

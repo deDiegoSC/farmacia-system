@@ -49,6 +49,22 @@ public class InventoryFefoService {
             List<FefoLotAllocation> allocations
     ) {}
 
+    public void validateWarehouseInBranch(Long warehouseId, Long branchId) {
+        if (warehouseId == null) {
+            throw new BusinessException("Debe indicar el almacén.");
+        }
+        Long bId = branchId != null ? branchId : 1L;
+        Long valid = jdbc.sql("SELECT id FROM warehouses WHERE id = :wId AND branch_id = :bId AND is_active = TRUE")
+                .param("wId", warehouseId)
+                .param("bId", bId)
+                .query(Long.class)
+                .optional()
+                .orElse(null);
+        if (valid == null) {
+            throw new BusinessException("El almacén #" + warehouseId + " no existe, está inactivo o no pertenece a su sede.");
+        }
+    }
+
     public FefoPreviewResponse previewFefoAllocation(Long warehouseId, Long productId, Integer requestedBase) {
         int req = (requestedBase == null || requestedBase <= 0) ? 1 : requestedBase;
         String sql = """
@@ -452,7 +468,7 @@ public class InventoryFefoService {
         Long userId = req.userId() != null ? req.userId() : 1L;
         Long approvedById = userId;
         if ("OUT_09".equals(req.adjustmentType())) {
-            approvedById = auditService.verifySupervisorPin(req.supervisorPin());
+            approvedById = auditService.verifySupervisorPin(req.supervisorPin(), null, userId);
         }
 
         String docNum = (req.documentNumber() == null || req.documentNumber().isBlank())

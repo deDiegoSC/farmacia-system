@@ -25,7 +25,13 @@ public class ReceivableService {
     }
 
     public List<Map<String, Object>> listReceivables(String status) {
+        return listReceivables(null, status, 0, 100);
+    }
+
+    public List<Map<String, Object>> listReceivables(Long branchId, String status, int page, int size) {
         String st = (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)) ? "" : status.trim().toUpperCase();
+        int safeSize = Math.min(200, Math.max(1, size));
+        int safeOffset = Math.max(0, page) * safeSize;
         return jdbc.sql("""
             SELECT r.id, r.customer_id, c.doc_number AS customer_doc, c.full_name AS customer_name,
                    r.sale_id, (TRIM(s.series) || '-' || LPAD(s.number::text, 8, '0')) AS document_number,
@@ -36,10 +42,14 @@ public class ReceivableService {
             JOIN customers c ON c.id = r.customer_id
             JOIN sales s ON s.id = r.sale_id
             WHERE (:st = '' OR r.status = :st)
+              AND (:branchId IS NULL OR s.branch_id = :branchId)
             ORDER BY CASE WHEN r.status = 'OPEN' THEN 0 ELSE 1 END, r.due_date ASC NULLS LAST, r.id DESC
-            LIMIT 100
+            LIMIT :lim OFFSET :off
             """)
                 .param("st", st)
+                .param("branchId", branchId)
+                .param("lim", safeSize)
+                .param("off", safeOffset)
                 .query()
                 .listOfRows();
     }
@@ -50,6 +60,17 @@ public class ReceivableService {
             BigDecimal amountInput,
             String paymentMethodInput,
             Long userId
+    ) {
+        return registerPayment(receivableId, amountInput, paymentMethodInput, userId, null);
+    }
+
+    @Transactional
+    public Map<String, Object> registerPayment(
+            Long receivableId,
+            BigDecimal amountInput,
+            String paymentMethodInput,
+            Long userId,
+            Long actorBranchId
     ) {
         if (amountInput == null || amountInput.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("El monto del abono debe ser mayor a 0.");
@@ -80,13 +101,17 @@ public class ReceivableService {
         if (!"OPEN".equals(rec.get("status"))) {
             throw new BusinessException("La cuenta por cobrar #" + receivableId + " no está abierta (estado: " + rec.get("status") + ").");
         }
+        Long branchId = ((Number) rec.get("branch_id")).longValue();
+        if (actorBranchId != null && !actorBranchId.equals(branchId)) {
+            throw new BusinessException("No puede cobrar una cuenta perteneciente a otra sucursal.");
+        }
+
         BigDecimal currentBalance = ((BigDecimal) rec.get("balance"))
                 .setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
         if (amount.compareTo(currentBalance) > 0) {
             throw new BusinessException("El abono (" + amount + ") excede el saldo pendiente (" + currentBalance + ").");
         }
 
-        Long branchId = ((Number) rec.get("branch_id")).longValue();
         Long cashSessionId = null;
         if ("CASH".equals(method)) {
             cashSessionId = jdbc.sql("""
@@ -101,18 +126,7 @@ public class ReceivableService {
                     .param("uId", actorId)
                     .query(Long.class)
                     .optional()
-                    .orElseGet(() -> jdbc.sql("""
-                        SELECT cs.id
-                        FROM cash_sessions cs
-                        JOIN cash_registers cr ON cr.id = cs.cash_register_id
-                        WHERE cr.branch_id = :branchId AND cs.status = 'OPEN'
-                        ORDER BY cs.id DESC
-                        LIMIT 1
-                        """)
-                            .param("branchId", branchId)
-                            .query(Long.class)
-                            .optional()
-                            .orElse(null));
+                    .orElseThrow(() -> new BusinessException("Debe tener una caja abierta propia en esta sede para registrar cobros en efectivo."));
         }
 
         jdbc.sql("""

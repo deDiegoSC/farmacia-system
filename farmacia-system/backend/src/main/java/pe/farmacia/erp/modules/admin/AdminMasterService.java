@@ -404,11 +404,19 @@ public class AdminMasterService {
         if (fullName == null || fullName.isBlank()) {
             throw new BusinessException("El nombre completo es obligatorio.");
         }
-        if (rawPassword == null || rawPassword.length() < 6) {
-            throw new BusinessException("La contraseña inicial debe tener al menos 6 caracteres.");
+        if (rawPassword == null || rawPassword.length() < 8) {
+            throw new BusinessException("La contraseña inicial debe tener al menos 8 caracteres.");
         }
         if (roleCodes == null || roleCodes.isEmpty()) {
             throw new BusinessException("Debe asignar al menos un rol al usuario.");
+        }
+        List<String> normalizedRoles = roleCodes.stream()
+                .map(c -> c.trim().toUpperCase())
+                .distinct()
+                .toList();
+        if (rawSupervisorPin != null && !rawSupervisorPin.isBlank()
+                && !normalizedRoles.contains("ADMIN") && !normalizedRoles.contains("QF")) {
+            throw new BusinessException("Solo los usuarios con rol ADMIN o QF pueden tener PIN de supervisor.");
         }
 
         Long dup = jdbc.sql("SELECT COUNT(*) FROM users WHERE LOWER(username) = :u")
@@ -436,7 +444,7 @@ public class AdminMasterService {
                 .query(Long.class)
                 .single();
 
-        assignRoles(userId, roleCodes);
+        assignRoles(userId, normalizedRoles);
 
         auditService.recordAudit(adminId, adminId, "USER_CREATED", "users", userId, null,
                 Map.of("username", cleanUser, "roles", roleCodes));
@@ -487,7 +495,33 @@ public class AdminMasterService {
         }
 
         String nextName = (fullName != null && !fullName.isBlank()) ? fullName.trim() : String.valueOf(cur.get("full_name"));
-        boolean nextActive = isActive != null ? isActive : Boolean.TRUE.equals(cur.get("is_active"));
+        boolean prevActive = Boolean.TRUE.equals(cur.get("is_active"));
+        boolean nextActive = isActive != null ? isActive : prevActive;
+
+        List<String> currentRoles = jdbc.sql("""
+            SELECT r.code FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = :id
+            """).param("id", targetUserId).query(String.class).list();
+        List<String> effectiveRoles = (roleCodes != null && !roleCodes.isEmpty())
+                ? roleCodes.stream().map(c -> c.trim().toUpperCase()).distinct().toList()
+                : currentRoles;
+
+        if (prevActive && currentRoles.contains("ADMIN") && (!nextActive || !effectiveRoles.contains("ADMIN"))) {
+            Long otherActiveAdmins = jdbc.sql("""
+                SELECT COUNT(DISTINCT u.id)
+                FROM users u
+                JOIN user_roles ur ON ur.user_id = u.id
+                JOIN roles r ON r.id = ur.role_id
+                WHERE u.is_active = TRUE AND r.code = 'ADMIN' AND u.id <> :id
+                """).param("id", targetUserId).query(Long.class).single();
+            if (otherActiveAdmins == 0L) {
+                throw new BusinessException("No puede desactivar ni quitar el rol ADMIN al último administrador activo del sistema.");
+            }
+        }
+
+        if (newSupervisorPin != null && !newSupervisorPin.isBlank()
+                && !effectiveRoles.contains("ADMIN") && !effectiveRoles.contains("QF")) {
+            throw new BusinessException("Solo los usuarios con rol ADMIN o QF pueden tener PIN de supervisor.");
+        }
 
         jdbc.sql("""
             UPDATE users
@@ -503,11 +537,14 @@ public class AdminMasterService {
                 .update();
 
         if (newPassword != null && !newPassword.isBlank()) {
-            if (newPassword.length() < 6) {
-                throw new BusinessException("La nueva contraseña debe tener al menos 6 caracteres.");
+            if (newPassword.length() < 8) {
+                throw new BusinessException("La nueva contraseña debe tener al menos 8 caracteres.");
             }
             jdbc.sql("UPDATE users SET password_hash = :hash WHERE id = :id")
                     .param("hash", passwordEncoder.encode(newPassword))
+                    .param("id", targetUserId)
+                    .update();
+            jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = :id AND revoked_at IS NULL")
                     .param("id", targetUserId)
                     .update();
         }
@@ -515,6 +552,10 @@ public class AdminMasterService {
         if (newSupervisorPin != null && !newSupervisorPin.isBlank()) {
             jdbc.sql("UPDATE users SET supervisor_pin_hash = :hash, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id")
                     .param("hash", passwordEncoder.encode(newSupervisorPin.trim()))
+                    .param("id", targetUserId)
+                    .update();
+        } else if (roleCodes != null && !effectiveRoles.contains("ADMIN") && !effectiveRoles.contains("QF")) {
+            jdbc.sql("UPDATE users SET supervisor_pin_hash = NULL, pin_failed_attempts = 0, pin_locked_until = NULL WHERE id = :id")
                     .param("id", targetUserId)
                     .update();
         }
@@ -535,7 +576,7 @@ public class AdminMasterService {
 
         if (roleCodes != null && !roleCodes.isEmpty()) {
             jdbc.sql("DELETE FROM user_roles WHERE user_id = :id").param("id", targetUserId).update();
-            assignRoles(targetUserId, roleCodes);
+            assignRoles(targetUserId, effectiveRoles);
         }
 
         auditService.recordAudit(adminId, adminId, "USER_UPDATED", "users", targetUserId,

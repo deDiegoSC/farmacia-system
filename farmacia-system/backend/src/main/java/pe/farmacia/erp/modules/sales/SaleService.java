@@ -40,7 +40,8 @@ public class SaleService {
         this.ublXmlGenerator = ublXmlGenerator;
     }
 
-    public List<Map<String, Object>> listRecentSales() {
+    public List<Map<String, Object>> listRecentSales(AuthenticatedUser authUser) {
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
         return jdbc.sql("""
             SELECT s.id, s.doc_type, s.series, s.number,
                    (s.series || '-' || LPAD(s.number::text, 8, '0')) AS full_document,
@@ -58,9 +59,13 @@ public class SaleService {
             FROM sales s
             JOIN customers c ON c.id = s.customer_id
             JOIN users u ON u.id = s.cashier_id
+            WHERE s.branch_id = :branchId
             ORDER BY s.id DESC
             LIMIT 50
-            """).query().listOfRows();
+            """)
+                .param("branchId", branchId)
+                .query()
+                .listOfRows();
     }
 
     @Transactional
@@ -114,8 +119,8 @@ public class SaleService {
             throw new BusinessException("Tipo de comprobante inválido para venta directa: " + docType);
         }
 
-        Long branchId = req.branchId() != null ? req.branchId() : 1L;
-        Long whId = req.warehouseId() != null ? req.warehouseId() : 1L;
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : 1L;
+        Long whId = resolveWarehouseInBranch(req.warehouseId(), branchId);
         Long cashierId = (authUser != null && authUser.id() != null) ? authUser.id() : 1L;
 
         final Long requestedSessionId = req.cashSessionId();
@@ -143,7 +148,7 @@ public class SaleService {
             cashRegisterId = ((Number) openSession.get("cash_register_id")).longValue();
         } else {
             Map<String, Object> sessionRow = jdbc.sql("""
-                SELECT cs.id, cs.cash_register_id, cs.status, cr.branch_id
+                SELECT cs.id, cs.cash_register_id, cs.user_id, cs.status, cr.branch_id
                 FROM cash_sessions cs
                 JOIN cash_registers cr ON cr.id = cs.cash_register_id
                 WHERE cs.id = :id
@@ -158,18 +163,24 @@ public class SaleService {
                 throw new BusinessException("No se puede cobrar: el turno de caja #" + requestedSessionId + " está cerrado. Abra un nuevo turno en 'Clientes & Turno'.");
             }
             if (!branchId.equals(((Number) sessionRow.get("branch_id")).longValue())) {
-                throw new BusinessException("El turno de caja #" + requestedSessionId + " no pertenece a la sucursal seleccionada.");
+                throw new BusinessException("El turno de caja #" + requestedSessionId + " no pertenece a la sucursal del usuario.");
+            }
+            if (!cashierId.equals(((Number) sessionRow.get("user_id")).longValue())) {
+                throw new BusinessException("La sesión de caja #" + requestedSessionId + " pertenece a otro cajero.");
             }
             cashRegisterId = ((Number) sessionRow.get("cash_register_id")).longValue();
         }
 
+        boolean hasCreditPayment = req.payments() != null && req.payments().stream()
+                .anyMatch(p -> "CREDIT".equalsIgnoreCase(p.paymentMethod() != null ? p.paymentMethod().trim() : ""));
         Long customerId = req.customerId() != null ? req.customerId() : 1L;
-        Map<String, Object> customerRow = jdbc.sql("""
+        String customerSql = """
             SELECT id, TRIM(doc_type) AS doc_type, TRIM(doc_number) AS doc_number,
                    credit_limit, is_active
             FROM customers
             WHERE id = :id
-            """)
+            """ + (hasCreditPayment ? " FOR UPDATE " : "");
+        Map<String, Object> customerRow = jdbc.sql(customerSql)
                 .param("id", customerId)
                 .query()
                 .listOfRows()
@@ -190,7 +201,7 @@ public class SaleService {
         Long sellerId = cashierId;
         if (req.orderId() != null) {
             Map<String, Object> orderRow = jdbc.sql("""
-                SELECT id, seller_id, status
+                SELECT id, branch_id, seller_id, status
                 FROM orders
                 WHERE id = :oid
                 FOR UPDATE
@@ -201,6 +212,9 @@ public class SaleService {
                     .stream()
                     .findFirst()
                     .orElseThrow(() -> new BusinessException("Pedido de preventa no encontrado: #" + req.orderId()));
+            if (!branchId.equals(((Number) orderRow.get("branch_id")).longValue())) {
+                throw new BusinessException("El pedido #" + req.orderId() + " pertenece a otra sucursal.");
+            }
             if (!"PENDING".equals(orderRow.get("status"))) {
                 throw new BusinessException("El pedido #" + req.orderId() + " ya fue cobrado, cancelado o venció (estado: " + orderRow.get("status") + ").");
             }
@@ -321,8 +335,14 @@ public class SaleService {
             }
 
             boolean isPsychotropic = Boolean.TRUE.equals(prodMeta.get("is_psychotropic"));
-            if (isPsychotropic && (item.doctorId() == null || item.prescriptionCode() == null || item.prescriptionCode().isBlank())) {
-                throw new BusinessException("El producto " + prodMeta.get("name") + " es Psicotropico: exige Medico (CMP) y Codigo de Receta.");
+            if (isPsychotropic) {
+                if (item.doctorId() == null || item.prescriptionCode() == null || item.prescriptionCode().isBlank()) {
+                    throw new BusinessException("El producto " + prodMeta.get("name") + " es Psicotropico: exige Medico (CMP) y Codigo de Receta.");
+                }
+                if (item.patientName() == null || item.patientName().isBlank()
+                        || item.patientDocNumber() == null || item.patientDocNumber().trim().length() < 6) {
+                    throw new BusinessException("El producto " + prodMeta.get("name") + " es Psicotropico: exige nombre completo y documento (DNI/CE) válido del paciente.");
+                }
             }
 
             int qtyBase = item.quantityDisplay() * factor;
@@ -347,7 +367,7 @@ public class SaleService {
                         .divide(lineCalc.grossInclIgv(), 2, RoundingMode.HALF_UP);
                 if (discountPct.compareTo(maxDiscountPct) > 0) {
                     if (discountAuthorizedBy == null) {
-                        discountAuthorizedBy = auditService.verifySupervisorPin(req.supervisorPin());
+                        discountAuthorizedBy = auditService.verifySupervisorPin(req.supervisorPin(), req.supervisorUsername(), cashierId);
                     }
                     discountOverrides.add(Map.of(
                             "productId", item.productId(),
@@ -433,8 +453,8 @@ public class SaleService {
                         .param("siId", saleItemId)
                         .param("docId", item.doctorId())
                         .param("pCode", item.prescriptionCode().trim())
-                        .param("patName", item.patientName() != null ? item.patientName() : "PACIENTE REGISTRADO")
-                        .param("patDoc", item.patientDocNumber())
+                        .param("patName", item.patientName().trim().toUpperCase())
+                        .param("patDoc", item.patientDocNumber().trim())
                         .update();
             }
         }
@@ -480,19 +500,45 @@ public class SaleService {
 
         List<SaleController.PaymentReq> payments;
         if (req.payments() == null || req.payments().isEmpty()) {
-            payments = List.of(new SaleController.PaymentReq("CASH", grandTotal, grandTotal, BigDecimal.ZERO, null));
+            payments = List.of(new SaleController.PaymentReq("CASH", grandTotal, grandTotal, BigDecimal.ZERO.setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING), null));
         } else {
             BigDecimal paymentsSum = BigDecimal.ZERO.setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+            List<SaleController.PaymentReq> normalized = new ArrayList<>();
             for (SaleController.PaymentReq p : req.payments()) {
                 if (p.amount() == null || p.amount().compareTo(BigDecimal.ZERO) <= 0) {
                     throw new BusinessException("Cada pago debe tener un monto positivo mayor a cero.");
                 }
-                paymentsSum = paymentsSum.add(p.amount().setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING));
+                String method = (p.paymentMethod() != null && !p.paymentMethod().isBlank())
+                        ? p.paymentMethod().trim().toUpperCase()
+                        : "CASH";
+                if (!List.of("CASH", "YAPE", "PLIN", "CARD_POS", "TRANSFER", "CREDIT").contains(method)) {
+                    throw new BusinessException("Método de pago inválido: " + method);
+                }
+                BigDecimal amt = p.amount().setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+                BigDecimal cashRec = p.cashReceived();
+                BigDecimal cashChg;
+                if ("CASH".equals(method)) {
+                    if (cashRec != null) {
+                        cashRec = cashRec.setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+                        if (cashRec.compareTo(amt) < 0) {
+                            throw new BusinessException("El efectivo recibido (" + cashRec + ") no puede ser menor al monto a cobrar (" + amt + ").");
+                        }
+                        cashChg = cashRec.subtract(amt).setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+                    } else {
+                        cashRec = amt;
+                        cashChg = BigDecimal.ZERO.setScale(MoneyAndTaxCalculator.MONEY_SCALE, MoneyAndTaxCalculator.ROUNDING);
+                    }
+                } else {
+                    cashRec = null;
+                    cashChg = null;
+                }
+                paymentsSum = paymentsSum.add(amt);
+                normalized.add(new SaleController.PaymentReq(method, amt, cashRec, cashChg, p.referenceCode()));
             }
             if (paymentsSum.compareTo(grandTotal) != 0) {
                 throw new BusinessException("La suma de los pagos (" + paymentsSum + ") no coincide con el total del comprobante (" + grandTotal + ").");
             }
-            payments = req.payments();
+            payments = normalized;
         }
 
         BigDecimal totalCreditPayment = payments.stream()
@@ -551,11 +597,7 @@ public class SaleService {
         }
 
         if ("FACTURA".equals(docType)) {
-            String branchRuc = jdbc.sql("SELECT TRIM(ruc) FROM branches WHERE id = :id")
-                    .param("id", branchId)
-                    .query(String.class)
-                    .optional()
-                    .orElse("20600000001");
+            String branchRuc = resolveValidBranchRuc(branchId);
             String sunatCode = ublXmlGenerator.sunatDocTypeCode(docType);
             Long subId = jdbc.sql("""
                 INSERT INTO sunat_submissions (branch_id, kind, reference_date, xml_filename, status)
@@ -593,10 +635,12 @@ public class SaleService {
             Map<String, Object> body
     ) {
         String pin = (body != null && body.get("supervisorPin") != null) ? String.valueOf(body.get("supervisorPin")) : "";
+        String supUsername = (body != null && body.get("supervisorUsername") != null) ? String.valueOf(body.get("supervisorUsername")) : null;
         String reason = (body != null && body.get("reason") != null) ? String.valueOf(body.get("reason")) : "Anulacion de la operacion";
         String rawReasonCode = (body != null && body.get("reasonCode") != null) ? String.valueOf(body.get("reasonCode")).trim() : "01";
         String reasonCode = rawReasonCode.matches("[0-9]{2}") ? rawReasonCode : "01";
-        Long authorizedBy = auditService.verifySupervisorPin(pin);
+        Long requesterId = (authUser != null && authUser.id() != null) ? authUser.id() : null;
+        Long authorizedBy = auditService.verifySupervisorPin(pin, supUsername, requesterId);
 
         Map<String, Object> orig = jdbc.sql("SELECT * FROM sales WHERE id = :id FOR UPDATE")
                 .param("id", saleId)
@@ -610,15 +654,42 @@ public class SaleService {
             throw new BusinessException("La venta ya fue anulada o tiene Nota de Credito emitida.");
         }
 
+        Long branchId = ((Number) orig.get("branch_id")).longValue();
+        if (authUser != null && authUser.branchId() != null && !authUser.branchId().equals(branchId)) {
+            throw new BusinessException("No puede anular comprobantes de otra sucursal.");
+        }
+
         String origDocType = String.valueOf(orig.get("doc_type"));
         if ("NOTA_CREDITO".equals(origDocType)) {
             throw new BusinessException("No se puede emitir una Nota de Crédito sobre otra Nota de Crédito.");
         }
 
-        Long branchId = ((Number) orig.get("branch_id")).longValue();
+        List<Map<String, Object>> recs = jdbc.sql("""
+            SELECT id, status
+            FROM receivables
+            WHERE sale_id = :saleId
+            FOR UPDATE
+            """)
+                .param("saleId", saleId)
+                .query()
+                .listOfRows();
+        for (Map<String, Object> rec : recs) {
+            Long recId = ((Number) rec.get("id")).longValue();
+            BigDecimal paidSum = jdbc.sql("SELECT COALESCE(SUM(amount), 0.00) FROM receivable_payments WHERE receivable_id = :rId")
+                    .param("rId", recId)
+                    .query(BigDecimal.class)
+                    .single();
+            if (paidSum.compareTo(BigDecimal.ZERO) > 0 || "PAID".equals(rec.get("status"))) {
+                throw new BusinessException("No se puede anular una venta a crédito con abonos cobrados (S/ "
+                        + paidSum.setScale(2, RoundingMode.HALF_UP) + "). Regularice los pagos antes de anular.");
+            }
+        }
+
         Long whId = ((Number) orig.get("warehouse_id")).longValue();
         Long origCashSessionId = ((Number) orig.get("cash_session_id")).longValue();
         Long customerId = ((Number) orig.get("customer_id")).longValue();
+        String origFullDoc = String.valueOf(orig.get("series")).trim()
+                + "-" + String.format("%08d", ((Number) orig.get("number")).intValue());
         Long cashierId = (authUser != null && authUser.id() != null)
                 ? authUser.id()
                 : ((Number) orig.get("cashier_id")).longValue();
@@ -659,6 +730,59 @@ public class SaleService {
                 .toList();
         for (Long pid : sortedReturnProductIds) {
             inventoryService.lockOrCreateStockBalance(whId, pid);
+        }
+
+        // NOTA_VENTA es interna (no tributaria): no debe consumir serie fiscal NOTA_CREDITO ni encolarse en SUNAT
+        if ("NOTA_VENTA".equals(origDocType)) {
+            String internalVoidDoc = "ANUL-" + origFullDoc;
+            for (Map<String, Object> il : itemLots) {
+                inventoryService.addStockToLot(
+                        ((Number) il.get("warehouse_id")).longValue(),
+                        ((Number) il.get("product_id")).longValue(),
+                        (String) il.get("lot_code"),
+                        ((java.sql.Date) il.get("expiration_date")).toLocalDate(),
+                        ((Number) il.get("quantity_base")).intValue(),
+                        (BigDecimal) il.get("unit_cost_snapshot"),
+                        null,
+                        "VOID_REVERSAL",
+                        "sales",
+                        saleId,
+                        internalVoidDoc,
+                        cashierId
+                );
+            }
+
+            jdbc.sql("""
+                UPDATE sales
+                SET status = 'VOIDED',
+                    voided_cash_session_id = :csId
+                WHERE id = :id
+                """)
+                    .param("csId", cashSessionId)
+                    .param("id", saleId)
+                    .update();
+
+            jdbc.sql("UPDATE receivables SET balance = 0.00, status = 'VOIDED' WHERE sale_id = :saleId AND status = 'OPEN'")
+                    .param("saleId", saleId)
+                    .update();
+
+            auditService.recordAudit(
+                    cashierId,
+                    authorizedBy,
+                    "NOTA_VENTA_VOIDED",
+                    "sales",
+                    saleId,
+                    Map.of("status", "CONFIRMED", "document", origFullDoc, "total", orig.get("total")),
+                    Map.of("status", "VOIDED", "voidDocument", internalVoidDoc, "reason", reason, "lotsRestored", itemLots.size())
+            );
+
+            return Map.of(
+                    "internalVoid", true,
+                    "creditNoteDocument", internalVoidDoc,
+                    "originalSaleId", saleId,
+                    "lotsRestored", itemLots.size(),
+                    "status", "VOIDED"
+            );
         }
 
         String seriesPrefix = "FACTURA".equals(origDocType) ? "F%" : "B%";
@@ -764,30 +888,24 @@ public class SaleService {
                 .param("saleId", saleId)
                 .update();
 
-        if (!"NOTA_VENTA".equals(origDocType)) {
-            String branchRuc = jdbc.sql("SELECT TRIM(ruc) FROM branches WHERE id = :id")
-                    .param("id", branchId)
-                    .query(String.class)
-                    .optional()
-                    .orElse("20600000001");
-            Long ncSubId = jdbc.sql("""
-                INSERT INTO sunat_submissions (branch_id, kind, reference_date, xml_filename, status)
-                VALUES (:bId, 'DOCUMENT', CURRENT_DATE, :xml, 'PENDING')
-                RETURNING id
-                """)
-                    .param("bId", branchId)
-                    .param("xml", branchRuc + "-07-" + ncFullDoc + ".xml")
-                    .query(Long.class)
-                    .single();
+        String branchRuc = resolveValidBranchRuc(branchId);
+        Long ncSubId = jdbc.sql("""
+            INSERT INTO sunat_submissions (branch_id, kind, reference_date, xml_filename, status)
+            VALUES (:bId, 'DOCUMENT', CURRENT_DATE, :xml, 'PENDING')
+            RETURNING id
+            """)
+                .param("bId", branchId)
+                .param("xml", branchRuc + "-07-" + ncFullDoc + ".xml")
+                .query(Long.class)
+                .single();
 
-            jdbc.sql("""
-                INSERT INTO sunat_submission_items (submission_id, sale_id, action)
-                VALUES (:subId, :saleId, 'ADD')
-                """)
-                    .param("subId", ncSubId)
-                    .param("saleId", ncSaleId)
-                    .update();
-        }
+        jdbc.sql("""
+            INSERT INTO sunat_submission_items (submission_id, sale_id, action)
+            VALUES (:subId, :saleId, 'ADD')
+            """)
+                .param("subId", ncSubId)
+                .param("saleId", ncSaleId)
+                .update();
 
         auditService.recordAudit(
                 cashierId,
@@ -808,9 +926,10 @@ public class SaleService {
         );
     }
 
-    public Map<String, Object> getThermalTicket(Long saleId) {
+    public Map<String, Object> getThermalTicket(AuthenticatedUser authUser, Long saleId) {
+        Long branchId = (authUser != null && authUser.branchId() != null) ? authUser.branchId() : null;
         Map<String, Object> sale = jdbc.sql("""
-            SELECT s.id, s.doc_type, TRIM(s.series) AS series, s.number,
+            SELECT s.id, s.branch_id, s.doc_type, TRIM(s.series) AS series, s.number,
                    (TRIM(s.series) || '-' || LPAD(s.number::text, 8, '0')) AS full_document,
                    s.status, s.created_at,
                    (s.created_at AT TIME ZONE 'America/Lima')::date AS issue_date,
@@ -828,8 +947,10 @@ public class SaleService {
             JOIN users uc ON uc.id = s.cashier_id
             LEFT JOIN users us ON us.id = s.seller_id
             WHERE s.id = :saleId
+              AND (:branchId IS NULL OR s.branch_id = :branchId)
             """)
                 .param("saleId", saleId)
+                .param("branchId", branchId)
                 .query()
                 .listOfRows()
                 .stream()
@@ -990,5 +1111,45 @@ public class SaleService {
         ticket.put("payments", payments);
         ticket.put("sunat", sunatInfo);
         return ticket;
+    }
+
+    private Long resolveWarehouseInBranch(Long requestedWhId, Long branchId) {
+        if (requestedWhId == null) {
+            return jdbc.sql("""
+                SELECT id FROM warehouses
+                WHERE branch_id = :bId AND is_active = TRUE
+                ORDER BY CASE WHEN is_default_pos THEN 0 ELSE 1 END, id ASC
+                LIMIT 1
+                """)
+                    .param("bId", branchId)
+                    .query(Long.class)
+                    .optional()
+                    .orElseThrow(() -> new BusinessException("No hay almacén activo configurado en la sede #" + branchId));
+        }
+        Long validId = jdbc.sql("""
+            SELECT id FROM warehouses
+            WHERE id = :wId AND branch_id = :bId AND is_active = TRUE
+            """)
+                .param("wId", requestedWhId)
+                .param("bId", branchId)
+                .query(Long.class)
+                .optional()
+                .orElse(null);
+        if (validId == null) {
+            throw new BusinessException("El almacén #" + requestedWhId + " no existe, está inactivo o no pertenece a su sede.");
+        }
+        return validId;
+    }
+
+    private String resolveValidBranchRuc(Long branchId) {
+        String ruc = jdbc.sql("SELECT TRIM(ruc) FROM branches WHERE id = :id")
+                .param("id", branchId)
+                .query(String.class)
+                .optional()
+                .orElse("");
+        if (!ruc.matches("[0-9]{11}") || "00000000000".equals(ruc)) {
+            throw new BusinessException("La sede #" + branchId + " no tiene un RUC válido de 11 dígitos configurado para facturación electrónica.");
+        }
+        return ruc;
     }
 }
